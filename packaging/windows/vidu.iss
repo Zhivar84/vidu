@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.3.2"
+  #define AppVersion "0.3.3"
 #endif
 #define AppName "Vidu"
 #define AppPublisher "Vidu Contributors"
@@ -74,4 +74,21 @@ Filename: "{app}\{#AppExeName}"; Flags: nowait; Check: RestartVidu
 function RestartVidu: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:VIDURELAUNCH|0}') = '1');
+end;
+
+; Registration can be enabled in the player after Setup was run without assoc.
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Command: String;
+begin
+  if Step = usUninstall then
+  begin
+    if RegQueryStringValue(HKCU, 'Software\Classes\Vidu.Media\shell\open\command', '', Command) and
+       (CompareText(Command, ExpandConstant('"{app}\{#AppExeName}" "%1"')) = 0) then
+    begin
+      RegDeleteValue(HKCU, 'Software\RegisteredApplications', 'Vidu');
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Vidu\Capabilities');
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\Vidu.Media');
+    end;
+  end;
 end;

@@ -1,19 +1,19 @@
-# Only for disposable Windows CI runners: install 0.3.1, then upgrade to the local build.
+# Only for disposable Windows CI runners: install 0.3.2, then upgrade to the local build.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:VIDU_TEST_RUNNER -ne 'github-hosted') {
     throw 'This integration test requires a hosted GitHub runner.'
 }
 $root = Join-Path $env:RUNNER_TEMP ("Vidu upgrade " + [guid]::NewGuid())
 New-Item $root -ItemType Directory | Out-Null
-$base = 'https://github.com/Zhivar84/vidu/releases/download/v0.3.1'
+$base = 'https://github.com/Zhivar84/vidu/releases/download/v0.3.2'
 function Get-PreviousAsset($Name, $Digest) {
     $out = Join-Path $root $Name
     Invoke-WebRequest "$base/$Name" -OutFile $out -MaximumRetryCount 3
-    if ((Get-FileHash $out).Hash -ne $Digest) { throw "Unexpected 0.3.1 digest for $Name" }
+    if ((Get-FileHash $out).Hash -ne $Digest) { throw "Unexpected 0.3.2 digest for $Name" }
     return $out
 }
-$oldZip = Get-PreviousAsset 'Vidu-0.3.1-Portable-x64.zip' '58a5cc9317de0e0033bb9e6a2612c2ef193e369ed2187b4dee6f4968adbc3c92'
-$oldSetup = Get-PreviousAsset 'Vidu-0.3.1-Setup-x64.exe' '9db343aaaf6645dc0ccdcc7ac20ae3607e1757960271d8abbafb7ea52043fe78'
+$oldZip = Get-PreviousAsset 'Vidu-0.3.2-Portable-x64.zip' 'e60700d84d5f4ef3e888723754a0c2b4a9be3f239326cb7279f0af60e79a5f0f'
+$oldSetup = Get-PreviousAsset 'Vidu-0.3.2-Setup-x64.exe' '741a8a5dbe3d9ae88acf957808943bf20374a31743cf6f47a6c89025c3292623'
 $expected = (Get-FileHash target/release/vidu-desktop.exe).Hash
 $portable = Join-Path $root 'ویدو'
 $staging = Join-Path $root 'staging'

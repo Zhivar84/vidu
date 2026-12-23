@@ -506,19 +506,3 @@ pub fn read_clipboard_text() -> Option<String> {
         None
     }
 }
-
-/// Only the Windows settings UI can authorize a default application change.
-#[cfg(windows)]
-pub fn open_default_apps(installed: bool) -> std::io::Result<()> {
-    let uri = if installed {
-        "ms-settings:defaultapps?registeredAppUser=Vidu"
-    } else {
-        "ms-settings:defaultapps"
-    };
-    let explorer = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .ok_or_else(|| std::io::Error::other("SystemRoot missing"))?
-        .join("explorer.exe");
-    std::process::Command::new(explorer).arg(uri).spawn()?;
-    Ok(())
-}

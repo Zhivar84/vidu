@@ -884,13 +884,13 @@ impl ViduApp {
         match action {
             #[cfg(windows)]
             ProAction::Defaults => {
-                let installed = self.updater.install_kind() == vidu_updater::InstallKind::Installed;
-                if let Err(e) = crate::platform::open_default_apps(installed) {
-                    self.show_toast(format!("خطا در باز کردن تنظیمات ویندوز {e}"));
-                } else {
-                    self.popup = ActivePopup::None;
-                    self.show_toast(if installed { "در تنظیمات ویندوز، ویدو و پسوندهای دلخواه را انتخاب کن" }
-                        else { "برای نسخهٔ پرتابل، از Open with و انتخاب فایل اجرایی ویدو استفاده کن" });
+                self.popup = ActivePopup::None;
+                let portable = self.updater.install_kind() == vidu_updater::InstallKind::Portable;
+                match crate::defaults::choose(&self.window, portable) {
+                    Ok(crate::defaults::Outcome::Opened) => self.window.set_minimized(true),
+                    Ok(crate::defaults::Outcome::Removed) => self.show_toast("ثبت نسخهٔ پرتابل حذف شد"),
+                    Ok(crate::defaults::Outcome::Cancelled) => {}
+                    Err(e) => self.show_toast(format!("خطای تنظیم پیش‌فرض ویندوز {e}")),
                 }
             }
             ProAction::Idle => (),

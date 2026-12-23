@@ -2,6 +2,8 @@
 
 mod app;
 mod canvas;
+#[cfg(any(windows, test))]
+mod defaults;
 mod platform;
 mod text;
 mod theme;
