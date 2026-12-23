@@ -275,7 +275,7 @@ jobs:
   ios-swiftui:
     needs: [create-release]
     if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -352,6 +352,13 @@ jobs:
             --verify-public-key "$VIDU_UPDATER_PUBLIC_KEY" \
             --notes-file "docs/releases/$TAG.md"
           ls -la release-out
+      - name: Check both packages against the public key trusted by Vidu 0.3.1
+        env:
+          VIDU_UPDATER_PUBLIC_KEY: "enRo2b0R4QfOIMv0ijiKh5+VY6K1hZWC06NCpyJOZmQ="
+          VIDU_RELEASE_DIR: ${{ github.workspace }}/release-artifacts
+        run: |
+          cp release-out/latest.json release-out/latest.json.sig release-artifacts/
+          cargo test --locked -p vidu-updater --test release signed_windows_packages -- --ignored
       - name: Upload verified manifest & publish release as latest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -367,3 +374,15 @@ jobs:
           cp "release-artifacts/Vidu-$VER-Portable-x64.zip" release-out/Vidu-Portable-x64.zip
           gh release upload "$TAG" release-out/Vidu-Setup-x64.exe release-out/Vidu-Portable-x64.zip --clobber
           gh release edit "$TAG" --draft=false --latest
+      - name: Verify live update detection and no repeat prompt on the current version
+        env:
+          VIDU_UPDATER_PUBLIC_KEY: "enRo2b0R4QfOIMv0ijiKh5+VY6K1hZWC06NCpyJOZmQ="
+          VIDU_PREVIOUS_VERSION: "0.3.1"
+        run: |
+          for delay in 5 15 30 60; do
+            sleep "$delay"
+            if cargo test --locked -p vidu-updater --test release previous_version_detects_release -- --ignored; then
+              exit 0
+            fi
+          done
+          exit 1

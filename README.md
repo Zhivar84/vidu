@@ -1,82 +1,140 @@
-# Vidu — `v0.3.1`
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/logo-dark.svg">
+    <img alt="Vidu" src="assets/branding/logo-light.svg" width="216">
+  </picture>
 
-یه پخش‌کنندهٔ سبک، سریع و همه‌فرمت ویدیو و صوت با رابط **راست‌چین (RTL)**، بدون پنجرهٔ کنسول مزاحم، با **هستهٔ مستقل Rust** روی ویندوز (**بدون `libmpv`**) و **به‌روزرسانی خودکار امضاشده با Ed25519**.
+  <h1 dir="rtl">ویدو، وقتِ تماشاست</h1>
+  <p dir="rtl">فیلم رو بنداز توی پنجره و پخش کن. وقتی دستت رو از روی ماوس برداری، کنترل‌ها کنار می‌رن و تصویر می‌مونه و زیرنویست.</p>
 
-> گزارش کامل بازسازی، آزمایش‌ها و مقایسهٔ رم توی [`docs/rewrite-status.md`](docs/rewrite-status.md) هست. نسخه‌های قبلی (`v0.2.1` مبتنی بر `libmpv` و `v0.3.0`) دست‌نخورده نگه داشته شده‌اند.
+  <a href="https://github.com/Zhivar84/vidu/releases/latest"><img alt="نسخهٔ پایدار" src="https://img.shields.io/github/v/release/Zhivar84/vidu?color=16847e&amp;label=Vidu"></a>
+  <a href="https://github.com/Zhivar84/vidu/actions/workflows/ci.yml"><img alt="وضعیت ساخت" src="https://github.com/Zhivar84/vidu/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Zhivar84/vidu/releases"><img alt="مجموع دریافت فایل‌های انتشار" src="https://img.shields.io/github/downloads/Zhivar84/vidu/total?color=5266ba"></a>
+  <a href="LICENSE"><img alt="LGPL 2.1+" src="https://img.shields.io/badge/license-LGPL_2.1%2B-566476"></a>
 
----
+  <h2 dir="rtl">دانلود برای ویندوز ۶۴ بیتی</h2>
+  <a href="https://github.com/Zhivar84/vidu/releases/latest/download/Vidu-Setup-x64.exe"><img src="assets/download-buttons/setup.svg" width="248" alt="دانلود نسخهٔ نصبی ویندوز"></a>
+  <a href="https://github.com/Zhivar84/vidu/releases/latest/download/Vidu-Portable-x64.zip"><img src="assets/download-buttons/portable.svg" width="248" alt="دانلود نسخهٔ پرتابل ویندوز"></a>
 
-## کدوم فایل رو دانلود کنم؟ (نسخهٔ [`v0.3.1`](https://github.com/Zhivar84/vidu/releases/tag/v0.3.1))
+  <p dir="rtl">برای استفادهٔ روزمره <a href="https://github.com/Zhivar84/vidu/releases/latest/download/Vidu-Setup-x64.exe"><b>نسخهٔ نصبی</b></a> رو پیشنهاد می‌کنیم. برای فلش یا اجرای بدون نصب، <a href="https://github.com/Zhivar84/vidu/releases/latest/download/Vidu-Portable-x64.zip">نسخهٔ پرتابل</a> رو بگیر.</p>
+  <a href="https://github.com/Zhivar84/vidu/releases/latest/download/vidu-android-universal.apk"><img src="assets/download-buttons/android.svg" width="176" alt="دانلود اندروید"></a>
+  <a href="https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.deb"><img src="assets/download-buttons/deb.svg" width="176" alt="دانلود بستهٔ دبیان"></a>
+  <a href="https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.tar.gz"><img src="assets/download-buttons/linux.svg" width="176" alt="دریافت آرشیو لینوکس"></a>
+  <a href="https://github.com/Zhivar84/vidu/releases"><img src="assets/download-buttons/all.svg" width="176" alt="همهٔ نسخه‌ها"></a>
+</div>
 
-| سیستم‌عامل | نوع | فایل دانلودی | توضیح |
-|---|---|---|---|
-| **Windows (64-bit)** | **نصبی (Setup)** | [Vidu-0.3.1-Setup-x64.exe](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/Vidu-0.3.1-Setup-x64.exe) | موتور مستقل Rust + FFmpeg 8.1.4 LGPL (بدون `libmpv`) + کلید عمومی `Ed25519` تعبیه‌شده |
-| **Windows (64-bit)** | **پرتابل (بدون نصب)** | [Vidu-0.3.1-Portable-x64.zip](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/Vidu-0.3.1-Portable-x64.zip) | استخراج کن و بازش کن؛ تنظیمات (`config.toml`) کنار برنامه ذخیره می‌شه |
-| **Windows (64-bit)** | **چک‌سام و مانیفست** | [SHA256SUMS.txt](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/SHA256SUMS.txt) / [latest.json](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/latest.json) / [latest.json.sig](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/latest.json.sig) | هش `SHA-256` و مانیفست امضاشده با `Ed25519` |
-| **Linux (amd64)** | **نصبی (`.deb`)** | [vidu-linux-x64.deb](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/vidu-linux-x64.deb) | `sudo apt install ./vidu-linux-x64.deb` (فعلاً مسیر سازگار `libmpv`) |
-| **Linux (amd64)** | **پرتابل (`tar.gz`)** | [vidu-linux-x64.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/vidu-linux-x64.tar.gz) | اکسترکت و `./vidu-desktop` |
-| **Android** | **APK یک‌پارچه** | [vidu-android-universal.apk](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/vidu-android-universal.apk) | شامل `libmpv.so` (`arm64-v8a` / `armeabi-v7a`) |
-| **iOS** | **بستهٔ Xcode** | [Release v0.3.1](https://github.com/Zhivar84/vidu/releases/tag/v0.3.1) | نیاز به بیلد Xcode روی macOS |
+<p align="center">
+  <img src="assets/screenshots/context.png" alt="منوی فارسی ویدو روی فیلم در حال پخش با زیرنویس فارسی" width="880">
+</p>
 
-*(ابزارهای برنامه‌نویسی شامل `vidu-cli.exe`، `vidu_ffi.dll` و `vidu.h` جداگانه در `vidu-sdk-windows-x64.zip` داخل همین ریلیز قرار دارند.)*
+<div dir="rtl">
 
----
+## از کجا شروع کنم؟
 
-## چی تو `0.3.0` عوض شد؟ (بازسازی هستهٔ ویندوز با Rust)
+**ویندوز** — نصاب رو اجرا کن. اگه نسخهٔ پرتابل رو گرفتی، کل پوشه رو از حالت فشرده خارج کن و `vidu-desktop.exe` رو باز کن. فایل‌های کنار برنامه رو نگه دار. توی نسخهٔ ویندوز لازم نیست mpv یا بستهٔ کدک جدا نصب کنی.
 
-- **استقلال کامل روی ویندوز (`native`):** دیگه از `libmpv-2.dll`، `mpv.exe` یا `ffmpeg.exe` استفاده نمی‌شه؛ فقط ۵ کتابخانهٔ مشترک **FFmpeg 8.1.4 LGPL** (هش SHA-256 تثبیت‌شده) برای دموکس/دیکد لود می‌شن و **تمام کنترل پخش، صف حافظه، ساعت صوتی، زمان‌بندی فریم، همگام‌سازی، seek دقیق و زیرنویس در Rust** نوشته شده.
-- **خروجی واقعی Windows:** صدای **WASAPI** با ساعت نمونه‌های شنیده‌شده + تصویر **D3D11** تمام‌پنجره (با fallback خودکار WARP و دیکد سخت‌افزاری D3D11VA با بازگشت نرم‌افزاری).
-- **رابط تمام‌پنجره شبیه `mpv`:** وقتی فیلم باز می‌شه، ویدیو ۱۰۰٪ پنجره رو می‌گیره؛ سربرگ و لیست پخش دائمی حذف شدن. نوار کنترل شناور نیمه‌شفاف پایین (`bottombar`)، زیرنویس فارسی/انگلیسی با حروف‌چینی `cosmic-text` و منوها روی یه لایهٔ شفاف (`OverlayHost`) میان بدون این‌که ویدیو سیاه بشه یا کوچیک بشه! نوار بعد از ۵۰۰ میلی‌ثانیه بی‌حرکتی طی ۲۰۰ میلی‌ثانیه محو می‌شه.
-- **کاهش چشم‌گیر مصرف رم نسبت به `libmpv` (روی Windows 11، `i5-12450H`، میانهٔ صدک ۹۵ از ۳ اجرا):**
+**اندروید** — [فایل APK](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-android-universal.apk) برای گوشی‌های ARM آماده شده. این بسته آزمایشیه و با کلید توسعه ساخته می‌شه. ممکنه اندروید اجازهٔ نصب مستقیم روی نسخهٔ قبلی رو نده.
 
-| سناریو | `libmpv` (Private) | **`native` `0.3.0` (Private)** | کاهش |
-|---|---:|---:|---:|
-| **بیکاری (Idle)** | `116.14 MiB` | **`24.91 MiB`** | **`−78.6%`** |
-| **صوت تنها (`FLAC`)** | `117.96 MiB` | **`30.67 MiB`** | **`−74.0%`** |
-| **1080p H.264 (`low-ram`)** | `357.54 MiB` | **`265.85 MiB`** | **`−25.6%`** |
-| **1080p H.264 (`balanced`)** | `367.93 MiB` | **`302.73 MiB`** | **`−17.7%`** |
+**لینوکس** — روی دبیان و اوبونتوی ۶۴ بیتی، [بستهٔ deb](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.deb) رو بگیر و توی پوشهٔ دانلود دستور `sudo apt install ./vidu-linux-x64.deb` رو اجرا کن. برای [آرشیو tar.gz](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.tar.gz)، اول libmpv و Zenity رو نصب کن، بعد از استخراج، داخل پوشهٔ برنامه `./vidu-desktop` رو اجرا کن.
 
-- **حالت پرتابل واقعی:** کنار `vidu-desktop.exe` فایل `vidu.portable` قرار داره، پس تنظیمات (`config.toml`) همون‌جا ذخیره می‌شن و هیچ تغییری توی `%APPDATA%` یا رجیستری نمی‌ده.
-- **به‌روزرسانی خودکار امن (`crates/vidu-updater`):** بررسی خودکار در پس‌زمینه از [GitHub Releases](https://api.github.com/repos/Zhivar84/vidu/releases/latest) (هر ۲۴ ساعت + تلاش مجدد بعد از اتصال اینترنت، بدون سرویس دائمی یا WebView)، نوتیفیکیشن غیرمزاحم حین پخش، دانلود با نوار پیشرفت/سرعت/ETA/لغو، تشخیص خودکار نسخهٔ **نصبی (`Setup`)** و **پرتابل (`vidu.portable`)** با پشتیبان‌گیری و بازگشت خودکار (rollback) بدون دست‌زدن به `config.toml`، و تأیید اجباری **Ed25519 + SHA-256** (جزئیات تنظیم کلید امضا در [`docs/updater-setup.md`](docs/updater-setup.md)).
-- **پشتیبانی از سرعت با حفظ زیر و بمی (WSOLA در Rust)، اکولایزر ۳بانده + حالت شب، مونو/استریو، چرخش، آینه، اسکرین‌شات PNG و زیرنویس داخلی/خارجی SRT/VTT/ASS.**
+## چطور فیلم‌ها با ویدو باز بشن؟
 
----
+۱. موقع نصب ویندوز، گزینهٔ **Open With** رو روشن بذار.
 
-## کلیدهای میانبر پیش‌فرض (استاندارد `mpv v0.42.0`)
+۲. در آخر نصب، گزینهٔ انتخاب فایل‌ها رو بزن. بعداً هم از **منو ← تنظیمات ← پخش‌کنندهٔ پیش‌فرض ویندوز** به همون صفحه می‌رسی.
 
-*(از منوی **تنظیمات / کلید E** می‌تونی بین کلیدهای `mpv` و نگاشت قدیمی Vidu جابه‌جا شی.)*
+۳. توی **Default apps** اسم Vidu رو پیدا کن. برای هر پسوند مثل `.mp4`، `.mkv` یا `.mp3` برنامهٔ دلخواهت رو انتخاب کن. مثلاً می‌تونی فیلم‌ها رو با ویدو ببینی و پخش موسیقی رو به برنامهٔ قبلی بسپری.
 
-| کلید | کار |
+برای نسخهٔ پرتابل روی یک فایل راست‌کلیک کن، از **Open with** فایل اجرایی ویدو رو انتخاب کن و **Always** رو بزن. اگه پوشه رو جابه‌جا کنی، باید مسیر تازه رو دوباره انتخاب کنی.
+
+## وسط فیلم چی لازم داری؟
+
+- **زیرنویس عقب افتاده؟** با `z` زمان نمایش رو یک‌دهم ثانیه جلو بیار. اگه زود میاد، `x` رو بزن. برای اندازهٔ متن و انتخاب فایل، بخش «زیرنویس» رو باز کن.
+- **دوبله رو عوض می‌کنی؟** از بخش «صدا» ترک دلخواهت رو انتخاب کن. تنظیمات اکولایزر و تأخیر صدا هم همون‌جاست.
+- **قسمتی رو دوباره می‌خوای ببینی؟** از بخش «پخش»، شروع و پایان حلقهٔ A–B رو انتخاب کن.
+- **چند قسمت پشت سر هم داری؟** فایل‌ها رو با هم بنداز توی پنجره و با `Ctrl+P` فهرست پخش رو باز کن.
+
+با راست‌کلیک یا کلید `E` منو باز می‌شه. با کلیدهای بالا و پایین حرکت کن، با `Enter` انتخاب کن و با `Esc` برگرد.
+
+</div>
+
+<p align="center">
+  <img alt="پخش فیلم با زیرنویس فارسی" src="assets/screenshots/movie.png" width="48%">
+  <img alt="فهرست پخش و کنترل‌های شناور" src="assets/screenshots/playlist.png" width="48%">
+</p>
+
+<details dir="rtl">
+<summary>صفحهٔ شروع و تنظیمات صدا، تصویر و زیرنویس رو ببین</summary>
+
+<p align="center">
+  <img alt="صفحهٔ شروع" src="assets/screenshots/home.png" width="48%">
+  <img alt="تنظیمات صدا" src="assets/screenshots/sound.png" width="48%">
+  <img alt="تنظیمات تصویر" src="assets/screenshots/video.png" width="48%">
+  <img alt="تنظیمات زیرنویس" src="assets/screenshots/subtitles.png" width="48%">
+</p>
+
+تصویرها از اجرای نسخهٔ دسکتاپ روی لینوکس با یک کلیپ آزمایشی گرفته شدن. گزینهٔ انتخاب پخش‌کنندهٔ پیش‌فرض مخصوص ویندوزه.
+
+</details>
+
+<div dir="rtl">
+
+## میانبرهای پرکاربرد
+
+| کلید | کاربرد |
 |---|---|
-| `Space` / `p` / `k` | پخش / مکث |
-| `←` / `→` | پرش ۵ ثانیه |
-| `Shift+←` / `Shift+→` | پرش دقیق ۱ ثانیه |
-| `↑` / `↓` | پرش ۶۰ ثانیه |
-| `9` / `0` (یا `/` / `*` یا اسکرول) | کم/زیاد کردن صدا |
-| `m` | بی‌صدا |
-| `j` / `v` | تغییر زیرنویس / مخفی‌کردن زیرنویس |
-| `#` | تغییر ترک صدا |
-| `f` / `F11` / دبل‌کلیک | تمام‌صفحه |
-| `[` / `]` | سرعت پخش (با حفظ زیر و بمی صدا) |
-| `.` / `,` | گام فریم جلو / عقب |
-| `z` / `x` | تأخیر زیرنویس −0.1s / +0.1s |
-| `s` / `F12` / `Ctrl+S` | اسکرین‌شات PNG |
-| `i` | آمار زنده (موتور، صف حافظه، فریم‌ها، نمونهٔ صدا) |
-| `e` | منوی کنترل‌های پخش |
-| `o` / `u` / `Ctrl+V` | باز کردن فایل / لینک استریم |
-| `Ctrl+P` / `l` | لیست پخش شناور |
-| `q` / `Q` | خروج / ذخیرهٔ موقعیت و خروج |
+| `Space` | پخش یا مکث |
+| `←` و `→` | پنج ثانیه عقب یا جلو |
+| `Shift` همراه فلش چپ یا راست | یک ثانیه جابه‌جایی دقیق |
+| `9` و `0` یا چرخ ماوس | تنظیم بلندی صدا |
+| `m` | قطع و وصل صدا |
+| `j` و `v` | انتخاب و نمایش یا پنهان کردن زیرنویس |
+| `#` | انتخاب ترک صدا |
+| `[` و `]` | تغییر سرعت |
+| `F11` یا دبل‌کلیک | تمام‌صفحه |
+| `F12` | عکس گرفتن از فیلم |
+| `Q` | ذخیرهٔ جای پخش و خروج |
 
----
+این جدول برای کلیدهای پیش‌فرضه. اگه به کلیدهای قدیمی ویدو عادت داری، توی تنظیمات حالت کلاسیک رو انتخاب کن.
 
-## ساخت محلی و لایسنس
+## چند سؤال کوتاه
 
-```sh
-# آزمون و ساخت مستقل ویندوز (بدون libmpv)
+**آپدیت وسط فیلم مزاحمم می‌شه؟**
+
+وقتی ویدو بازه و به اینترنت وصلی، معمولاً روزی یک بار نسخهٔ جدید رو بررسی می‌کنه. موقع پخش فقط یه اعلان می‌بینی. خودت انتخاب می‌کنی دانلود کنی، بعداً تصمیم بگیری یا از اون نسخه بگذری. برای بررسی دستی یا خاموش کردن بررسی خودکار، به «تنظیمات ← به‌روزرسانی» برو. نصب از داخل برنامه فعلاً مخصوص ویندوزه و از نسخهٔ ۰٫۳٫۱ شروع شده.
+
+**چطور زیرنویس فارسی رو خودکار پیدا کنه؟**
+
+فیلم و زیرنویس رو کنار هم بذار. مثلاً برای `film.mkv` اسم زیرنویس رو بذار `film.fa.srt`.
+
+**برای سیستم کم‌رم کدوم تنظیم بهتره؟**
+
+از بخش «تنظیمات»، پروفایل حافظه رو روی «کم‌مصرف» بذار. اگه فقط به صدا نیاز داری، حالت «فقط صدا» رو امتحان کن.
+
+</div>
+
+<details dir="rtl">
+<summary>اعداد مصرف حافظه چطور اندازه‌گیری شدن؟</summary>
+
+در [آزمایش نسخهٔ ۰٫۳٫۰ روی ویندوز ۱۱](docs/rewrite-status.md)، مصرف حافظهٔ خصوصی برای ویدیوی 1080p با کدک H.264 در حالت کم‌مصرف حدود ۲۶۶ مگابایت دودویی بود. مسیر قبلی ویدو با libmpv در همون آزمون حدود ۳۵۸ مگابایت مصرف کرد. این اعداد به دستگاه و فایل وابسته‌ان و مقایسهٔ مستقیمی با برنامهٔ مستقل mpv انجام نشده.
+
+</details>
+
+<details dir="rtl">
+<summary>ساخت برنامه، فایل‌های فنی و مجوز</summary>
+
+نسخهٔ ویندوز از هستهٔ Rust، کتابخانه‌های FFmpeg، خروجی WASAPI و D3D11 استفاده می‌کنه. برای ساخت، Rust پایدار، ابزارهای MSVC، کیت توسعهٔ ویندوز و Inno Setup 6 لازم داری.
+
+```powershell
+cargo test --workspace --locked
 cargo test -p vidu-core --locked --no-default-features --features native
-cargo tree -p vidu-desktop --locked --no-default-features --features native -e features
-cargo build -p vidu-desktop --release --locked --no-default-features --features native
-powershell -ExecutionPolicy Bypass -File scripts/package-windows-native.ps1 -Version 0.3.0
+powershell -ExecutionPolicy Bypass -File scripts/package-windows-native.ps1 -RequireInstaller
 ```
 
-کد منبع **Vidu**: **LGPL-2.1-or-later** ([LICENSE](LICENSE)). جزئیات مجوز و SHA-256 کتابخانه‌های **FFmpeg 8.1.4 LGPL-3.0+**: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+[بستهٔ توسعهٔ ویندوز](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-sdk-windows-x64.zip) · [ساخت iOS در Xcode](apps/ios/README.md) · [هش فایل‌ها](https://github.com/Zhivar84/vidu/releases/latest/download/SHA256SUMS.txt) · [فهرست آپدیت](https://github.com/Zhivar84/vidu/releases/latest/download/latest.json) · [امضا](https://github.com/Zhivar84/vidu/releases/latest/download/latest.json.sig) · [راهنمای امضای انتشار](docs/updater-setup.md)
+
+کد ویدو با مجوز [LGPL-2.1-or-later](LICENSE) منتشر می‌شه. [مجوز کتابخانه‌ها و اجزای همراه](THIRD_PARTY_NOTICES.txt) رو هم ببین.
+
+</details>
+
+<p align="center"><a href="https://github.com/Zhivar84/vidu/releases/latest">تازه‌ترین تغییرات</a> · <a href="https://github.com/Zhivar84/vidu/issues">گزارش مشکل و پیشنهاد</a></p>
