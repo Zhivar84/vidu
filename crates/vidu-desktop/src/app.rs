@@ -1301,7 +1301,11 @@ impl ViduApp {
 
         // Row 1: menu | prev | next | playlist | title ... | cache
         let r1y = osc_y + 8.0;
-        self.layout.osc_menu_btn = Rect::new(pad_x + 10.0, r1y, 58.0, 28.0);
+        self.layout.osc_menu_btn = if self.player.snapshot.source.is_none() {
+            Rect::new(18., 16., 92., 32.)
+        } else {
+            Rect::new(pad_x + 10.0, r1y, 58.0, 28.0)
+        };
         self.layout.osc_prev_btn = Rect::new(pad_x + 74.0, r1y, 30.0, 28.0);
         self.layout.osc_next_btn = Rect::new(pad_x + 108.0, r1y, 30.0, 28.0);
         self.layout.osc_drawer_btn = Rect::new(pad_x + 144.0, r1y, 32.0, 28.0);
@@ -1444,6 +1448,9 @@ impl ViduApp {
 
         if self.popup == ActivePopup::ProControls {
             self.layout.pro_items = self.menu_rows();
+            if self.player.snapshot.source.is_none() && self.menu.anchor.is_none() {
+                self.menu.anchor = Some((18., 54.));
+            }
             self.menu.arrange(&mut self.layout, w, h, osc_y);
         } else if self.popup == ActivePopup::UrlInput {
             let mw = (w - 64.0).clamp(320.0, 560.0);
@@ -1572,6 +1579,7 @@ impl ViduApp {
             return HitTarget::None;
         }
         if self.player.snapshot.source.is_none() {
+            if self.layout.osc_menu_btn.contains(px, py) { return HitTarget::OscMenuBtn; }
             if self.layout.welcome_open.contains(px, py) { return HitTarget::WelcomeOpen; }
             if self.layout.welcome_url.contains(px, py) { return HitTarget::WelcomeUrl; }
             return HitTarget::None;
@@ -1675,6 +1683,27 @@ impl ViduApp {
             }
             draw_toast(&self.toast, w, text, oc);
         };
+        // A libmpv X11 child covers the base window. Submit the same
+        // premultiplied BGRA controls directly to its compositor.
+        #[cfg(all(target_os = "linux", target_endian = "little"))]
+        if is_video_active && snap.backend_name == "libmpv" && self.video_host.is_some() {
+            if needs_overlay {
+                self.overlay_buf.resize(size.width as usize * size.height as usize, 0);
+                let mut oc = Canvas::new_argb(&mut self.overlay_buf, size.width as usize, size.height as usize);
+                oc.clear_transparent();
+                paint(&mut oc, &mut self.text);
+                // mpv_command copies the pixels synchronously before returning.
+                let _ = self.player.send_raw_command(&[
+                    "overlay-add", "0", "0", "0", &format!("&{}", self.overlay_buf.as_ptr() as usize),
+                    "0", "bgra", &size.width.to_string(), &size.height.to_string(),
+                    &(size.width * 4).to_string(),
+                ]);
+            } else if !self.overlay_buf.is_empty() {
+                let _ = self.player.send_raw_command(&["overlay-remove", "0"]);
+                self.overlay_buf.clear();
+            }
+            return;
+        }
         // Paint opaque base window (minimal welcome screen, audio visualizer, or black backing for video).
         let (Some(nw), Some(nh)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
@@ -1733,6 +1762,10 @@ fn draw_base_stage(
 
     let snap = &player.snapshot;
     if snap.source.is_none() {
+        let button = layout.osc_menu_btn;
+        draw_icon_btn(canvas, button, hover == HitTarget::OscMenuBtn, 1.);
+        menu::icon(canvas,button.x+5.,button.y+4.);
+        text.draw_text_rtl(canvas, "منو",button.x+33.,button.y+5.,button.w-47.,14.,TEXT_PRIMARY);
         canvas.fill_radial_glow(cx, cy - 30.0, 220.0, ACCENT_BLUE, 0.14);
         for (i,pixel) in include_bytes!("../../../assets/icons/window.rgba").chunks_exact(4).enumerate() {
             canvas.blend_px(cx as i32-38+(i%76) as i32, cy as i32-104+(i/76) as i32,

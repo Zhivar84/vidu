@@ -423,6 +423,23 @@ impl ViduApp {
         rows
     }
 }
+pub(super) fn icon(c: &mut Canvas<'_>, x: f32, y: f32) {
+    for (i, pixel) in include_bytes!("../../../../assets/icons/menu.rgba")
+        .chunks_exact(4)
+        .enumerate()
+    {
+        c.blend_px(
+            x as i32 + (i % 24) as i32,
+            y as i32 + (i / 24) as i32,
+            Rgb {
+                r: pixel[0],
+                g: pixel[1],
+                b: pixel[2],
+            },
+            pixel[3] as f32 / 255.,
+        );
+    }
+}
 pub(super) fn draw(l: &Layout, hover: HitTarget, text: &mut TextRenderer, c: &mut Canvas<'_>) {
     let p = l.popup_rect;
     c.fill_round_rect(p, 15., BG_PANEL, 0.98);
@@ -436,21 +453,7 @@ pub(super) fn draw(l: &Layout, hover: HitTarget, text: &mut TextRenderer, c: &mu
         15.,
         ACCENT_CYAN,
     );
-    for (i, pixel) in include_bytes!("../../../../assets/icons/menu.rgba")
-        .chunks_exact(4)
-        .enumerate()
-    {
-        c.blend_px(
-            p.x as i32 + 12 + (i % 24) as i32,
-            p.y as i32 + 6 + (i / 24) as i32,
-            Rgb {
-                r: pixel[0],
-                g: pixel[1],
-                b: pixel[2],
-            },
-            pixel[3] as f32 / 255.,
-        );
-    }
+    icon(c, p.x + 12., p.y + 6.);
     text.draw_text(c, "VIDU", p.x + 42., p.y + 11., 65., 12., TEXT_MUTED, false);
     c.fill_rect(
         Rect::new(p.x + 14., p.y + 35., p.w - 28., 1.),

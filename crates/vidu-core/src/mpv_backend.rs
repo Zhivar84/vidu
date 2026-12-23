@@ -347,6 +347,7 @@ impl MpvBackend {
             for (k, v) in [
                 ("vo", if cfg!(target_os = "linux") { "gpu-next,gpu,x11" } else { "gpu-next,gpu,direct3d" }),
                 ("gpu-context", "auto"),
+                ("input-cursor", "no"),
                 ("keepaspect-window", "no"),
                 ("force-window", if cfg!(target_os = "linux") { "no" } else { "yes" }),
             ] {

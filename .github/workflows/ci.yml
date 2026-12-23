@@ -92,6 +92,12 @@ jobs:
           Expand-Archive -Path $zip.FullName -DestinationPath $pDir -Force
           if (Test-Path (Join-Path $pDir "libmpv-2.dll")) { throw "libmpv-2.dll must NOT be in native portable zip!" }
           if (-not (Test-Path (Join-Path $pDir "vidu.portable"))) { throw "vidu.portable marker missing!" }
+      - name: Exercise previous Windows installer and portable helper
+        env:
+          VIDU_TEST_RUNNER: ${{ runner.environment }}
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: ./scripts/test-windows-upgrade.ps1
       - name: Check installer registration, icon and cleanup in isolated runner
         shell: pwsh
         run: |
@@ -99,6 +105,7 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP "Vidu Installer Test"
           $result = Start-Process $setup -Wait -PassThru -ArgumentList "/VERYSILENT /NORESTART /TASKS=assoc /DIR=`"$dest`""
           if ($result.ExitCode -ne 0) { throw "Setup failed" }
+          if ((Get-FileHash "$dest\vidu-desktop.exe").Hash -ne (Get-FileHash target/release/vidu-desktop.exe).Hash) { throw "Wrong installed version" }
           $caps = 'HKCU:\Software\Vidu\Capabilities'
           if ((Get-ItemPropertyValue 'HKCU:\Software\RegisteredApplications' -Name Vidu) -ne 'Software\Vidu\Capabilities') { throw "Default Apps registration missing" }
           foreach ($ext in '.mp4','.mkv','.mp3') {
