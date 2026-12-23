@@ -8,11 +8,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "LGPL-2.1-or-later"
 authors = ["Vidu Contributors"]
-repository = "https://github.com/mpv-player/mpv"
+repository = "https://github.com/Zhivar84/vidu"
 
 [workspace.dependencies]
 crossbeam-channel = "0.5.17"
@@ -25,7 +25,7 @@ serde_json = "1.0.154"
 thiserror = "2.0.21"
 toml = "1.1.8"
 tracing = "0.1.44"
-vidu-core = { path = "crates/vidu-core" }
+vidu-core = { path = "crates/vidu-core", default-features = false }
 
 # Balanced low-RAM, compact, high-performance release profile
 [profile.release]

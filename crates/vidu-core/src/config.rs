@@ -12,6 +12,14 @@ pub enum UiLanguage {
     En,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeymapMode {
+    #[default]
+    Mpv,
+    Legacy,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ViduConfig {
@@ -21,9 +29,11 @@ pub struct ViduConfig {
     pub hwdec_enabled: bool,
     pub audio_only_mode: bool,
     pub language: UiLanguage,
+    pub keymap: KeymapMode,
     pub preferred_audio_langs: Vec<String>,
     pub preferred_sub_langs: Vec<String>,
     pub mpv_library_path: Option<PathBuf>,
+    pub ffmpeg_library_dir: Option<PathBuf>,
     pub max_recent_items: usize,
     pub recent_items: Vec<String>,
     /// Bounded `(source, position_secs)` map for mpv-style resume playback.
@@ -39,9 +49,11 @@ impl Default for ViduConfig {
             hwdec_enabled: true,
             audio_only_mode: false,
             language: UiLanguage::Fa,
+            keymap: KeymapMode::Mpv,
             preferred_audio_langs: vec!["fas".into(), "fa".into(), "eng".into(), "en".into()],
             preferred_sub_langs: vec!["fas".into(), "fa".into(), "eng".into(), "en".into()],
             mpv_library_path: None,
+            ffmpeg_library_dir: None,
             max_recent_items: 25,
             recent_items: Vec::new(),
             resume_positions: Vec::new(),
@@ -51,6 +63,15 @@ impl Default for ViduConfig {
 
 impl ViduConfig {
     pub fn default_path() -> Option<PathBuf> {
+        // Portable mode: if `vidu.portable` sits beside the executable, store config there
+        // without touching `%APPDATA%` or the Windows registry.
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                if dir.join("vidu.portable").is_file() {
+                    return Some(dir.join("config.toml"));
+                }
+            }
+        }
         dirs::config_dir().map(|d| d.join("vidu").join("config.toml"))
     }
 

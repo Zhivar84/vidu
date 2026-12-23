@@ -8,8 +8,10 @@ mod theme;
 
 use app::ViduApp;
 use std::env;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use vidu_core::EngineKind;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
@@ -19,7 +21,8 @@ use winit::window::{Window, WindowId};
 struct Runner {
     app: Option<ViduApp>,
     initial_files: Vec<String>,
-    force_mock: bool,
+    engine: EngineKind,
+    ffmpeg_dir: Option<PathBuf>,
 }
 
 impl ApplicationHandler for Runner {
@@ -28,15 +31,20 @@ impl ApplicationHandler for Runner {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Vidu — پخش‌کننده سبک همه‌فرمت")
+            .with_title("Vidu")
             .with_inner_size(LogicalSize::new(1120.0, 680.0))
-            .with_min_inner_size(LogicalSize::new(620.0, 400.0));
+            .with_min_inner_size(LogicalSize::new(560.0, 360.0));
         let window = Rc::new(
             event_loop
                 .create_window(attrs)
                 .expect("failed to create main Vidu window"),
         );
-        self.app = Some(ViduApp::new(window, self.initial_files.clone(), self.force_mock));
+        self.app = Some(ViduApp::new(
+            window,
+            self.initial_files.clone(),
+            self.engine,
+            self.ffmpeg_dir.clone(),
+        ));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -57,29 +65,52 @@ impl ApplicationHandler for Runner {
         let Some(app) = self.app.as_mut() else {
             return;
         };
-        app.tick();
-        app.window.request_redraw();
-        // Low idle CPU/RAM wake interval when paused/idle; smooth 30Hz HUD updates when playing.
-        let interval = if app.player.snapshot.status == vidu_core::PlaybackStatus::Playing {
-            Duration::from_millis(33)
-        } else {
+        let dirty = app.tick();
+        if dirty {
+            app.window.request_redraw();
+        }
+        let interval = if app.is_animating_osc() {
+            Duration::from_millis(16)
+        } else if app.is_playing() {
+            Duration::from_millis(45)
+        } else if app.has_active_toast() {
             Duration::from_millis(120)
+        } else {
+            // Event-driven low-CPU wait while paused or idle.
+            Duration::from_millis(250)
         };
         event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + interval));
     }
 }
 
 fn main() {
-    let mut force_mock = false;
+    let mut engine = EngineKind::Default;
+    let mut ffmpeg_dir: Option<PathBuf> = None;
     let mut files = Vec::new();
-    for arg in env::args().skip(1) {
-        if arg == "--mock" {
-            force_mock = true;
-        } else if arg == "--help" || arg == "-h" {
-            println!("Usage: vidu-desktop [--mock] [media-files-or-urls...]");
-            return;
-        } else {
-            files.push(arg);
+    let mut it = env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--mock" => engine = EngineKind::Mock,
+            "--engine" => {
+                if let Some(val) = it.next() {
+                    engine = match val.to_ascii_lowercase().as_str() {
+                        "native" => EngineKind::Native,
+                        "mpv" => EngineKind::Mpv,
+                        "mock" => EngineKind::Mock,
+                        _ => EngineKind::Default,
+                    };
+                }
+            }
+            "--ffmpeg-dir" => {
+                if let Some(val) = it.next() {
+                    ffmpeg_dir = Some(PathBuf::from(val));
+                }
+            }
+            "--help" | "-h" => {
+                println!("Usage: vidu-desktop [--engine native|mpv|mock] [--ffmpeg-dir PATH] [--mock] [media...]");
+                return;
+            }
+            other => files.push(other.to_string()),
         }
     }
 
@@ -87,7 +118,8 @@ fn main() {
     let mut runner = Runner {
         app: None,
         initial_files: files,
-        force_mock,
+        engine,
+        ffmpeg_dir,
     };
     event_loop.run_app(&mut runner).expect("event loop failed");
 }

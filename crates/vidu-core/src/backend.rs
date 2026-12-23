@@ -2,19 +2,18 @@ use crate::controls::{
     AspectRatio, AudioChannels, AudioEqPreset, ChapterInfo, HwdecMode, ScreenshotMode,
     SubtitleStyle, ToneMapping, VideoColor,
 };
-use crate::error::Result;
+use crate::error::{Result, ViduError};
 use crate::media::{classify_source, display_title, MediaKind, TrackInfo, TrackKind};
 use crate::profile::MemoryProfile;
-use crate::state::{PlaybackStatus, PlayerEvent};
-use crossbeam_channel::Sender;
+use crate::state::{EventBus, PlaybackStatus, PlayerEvent};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Platform-agnostic backend contract.
 ///
-/// Desktop, Android, and iOS share the same `ViduPlayer` API over either the
-/// dynamically loaded `libmpv` backend or the lightweight [`MockBackend`].
+/// Unimplemented optional controls return [`ViduError::Unsupported`] rather than
+/// silently succeeding.
 pub trait PlaybackBackend: Send {
     fn name(&self) -> &'static str;
     fn is_real_engine(&self) -> bool;
@@ -23,6 +22,9 @@ pub trait PlaybackBackend: Send {
     fn stop(&mut self) -> Result<()>;
     fn seek_absolute(&mut self, seconds: f64) -> Result<()>;
     fn seek_relative(&mut self, delta_seconds: f64) -> Result<()>;
+    fn seek_exact(&mut self, seconds: f64) -> Result<()> {
+        self.seek_absolute(seconds)
+    }
     fn set_volume(&mut self, volume: f64) -> Result<()>;
     fn set_muted(&mut self, muted: bool) -> Result<()>;
     fn set_speed(&mut self, speed: f64) -> Result<()>;
@@ -30,74 +32,140 @@ pub trait PlaybackBackend: Send {
     fn select_subtitle_track(&mut self, id: Option<i64>) -> Result<()>;
     fn add_subtitle_file(&mut self, path: &str) -> Result<()>;
     fn apply_profile(&mut self, profile: MemoryProfile, audio_only: bool) -> Result<()>;
-    /// Optional native window handle embedding (HWND on Windows, XID on X11, Surface/View elsewhere).
     fn set_video_window(&mut self, _handle: usize) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "set_video_window",
+        })
     }
     fn set_aspect_ratio(&mut self, _ratio: AspectRatio) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "aspect_ratio",
+        })
     }
     fn set_hwdec_mode(&mut self, _mode: HwdecMode) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "hwdec_mode",
+        })
     }
     fn set_audio_eq(&mut self, _preset: &AudioEqPreset) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "audio_eq",
+        })
     }
     fn set_audio_delay(&mut self, _secs: f64) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "audio_delay",
+        })
     }
     fn set_subtitle_style(&mut self, _style: &SubtitleStyle) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "subtitle_style",
+        })
     }
     fn set_video_color(&mut self, _color: VideoColor) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "video_color",
+        })
     }
     fn set_video_zoom(&mut self, _zoom: f64) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "video_zoom",
+        })
     }
     fn set_video_rotate(&mut self, _degrees: i32) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "video_rotate",
+        })
     }
     fn set_deinterlace(&mut self, _enabled: bool) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "deinterlace",
+        })
     }
     fn set_deband(&mut self, _enabled: bool) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "deband",
+        })
     }
     fn set_tone_mapping(&mut self, _tm: ToneMapping) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "tone_mapping",
+        })
     }
     fn set_video_flip(&mut self, _hflip: bool, _vflip: bool) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "video_flip",
+        })
     }
     fn set_audio_channels(&mut self, _ch: AudioChannels) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "audio_channels",
+        })
     }
     fn set_pitch_correction(&mut self, _enabled: bool) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "pitch_correction",
+        })
     }
     fn add_audio_file(&mut self, _path: &str) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "external_audio",
+        })
     }
     fn send_raw_command(&mut self, _args: &[&str]) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "raw_command",
+        })
     }
     fn set_ab_loop(&mut self, _a: Option<f64>, _b: Option<f64>) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "ab_loop",
+        })
     }
     fn frame_step(&mut self, _forward: bool) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "frame_step",
+        })
     }
     fn screenshot(&mut self, _path: &str, _mode: ScreenshotMode) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "screenshot",
+        })
     }
     fn set_chapter(&mut self, _index: i64) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "chapters",
+        })
     }
     fn set_raw_option(&mut self, _key: &str, _value: &str) -> Result<()> {
-        Ok(())
+        Err(ViduError::Unsupported {
+            engine: self.name(),
+            feature: "raw_option",
+        })
     }
-    /// Advances simulated backends (no-op for event-driven engines like libmpv).
+    fn resize_video_viewport(&mut self, _width: u32, _height: u32) {}
+    /// Advances simulated backends (no-op for event-driven engines).
     fn tick(&mut self) {}
 }
 
@@ -115,17 +183,19 @@ struct MockState {
     profile: MemoryProfile,
     audio_only: bool,
     tracks: Vec<TrackInfo>,
+    generation: u64,
     last_tick: Instant,
 }
 
-/// Lightweight simulation backend so UI, CLI, FFI, and tests run even before `libmpv` is installed.
+/// Lightweight simulation backend enabled **only** when explicitly requested
+/// (`EngineKind::Mock` or `--mock` in tests/development).
 pub struct MockBackend {
     state: Arc<Mutex<MockState>>,
-    tx: Sender<PlayerEvent>,
+    bus: EventBus,
 }
 
 impl MockBackend {
-    pub fn new(tx: Sender<PlayerEvent>, profile: MemoryProfile, audio_only: bool) -> Self {
+    pub fn new(bus: EventBus, profile: MemoryProfile, audio_only: bool) -> Self {
         Self {
             state: Arc::new(Mutex::new(MockState {
                 source: None,
@@ -141,14 +211,15 @@ impl MockBackend {
                 profile,
                 audio_only,
                 tracks: Vec::new(),
+                generation: 0,
                 last_tick: Instant::now(),
             })),
-            tx,
+            bus,
         }
     }
 
     fn emit(&self, ev: PlayerEvent) {
-        let _ = self.tx.try_send(ev);
+        self.bus.push(ev);
     }
 
     fn build_demo_tracks(kind: MediaKind, audio_only: bool) -> Vec<TrackInfo> {
@@ -228,6 +299,7 @@ impl PlaybackBackend for MockBackend {
             st.stopped = false;
             st.position = 0.0;
             st.duration = duration;
+            st.generation = st.generation.wrapping_add(1);
             st.last_tick = Instant::now();
             st.tracks = Self::build_demo_tracks(kind, st.audio_only);
             st.tracks.clone()
@@ -465,11 +537,75 @@ impl PlaybackBackend for MockBackend {
             self.emit(PlayerEvent::BufferedChanged((pos + ahead).min(dur)));
         }
         if reached_eof {
+            let generation = self.state.lock().generation;
             self.emit(PlayerEvent::StateChanged(PlaybackStatus::Ended));
             self.emit(PlayerEvent::EndOfFile {
+                generation,
                 reached_eof: true,
                 error: None,
             });
         }
     }
+    fn set_aspect_ratio(&mut self, _ratio: AspectRatio) -> Result<()> { Ok(()) }
+    fn set_hwdec_mode(&mut self, _mode: HwdecMode) -> Result<()> { Ok(()) }
+    fn set_audio_eq(&mut self, _preset: &AudioEqPreset) -> Result<()> { Ok(()) }
+    fn set_audio_delay(&mut self, _secs: f64) -> Result<()> { Ok(()) }
+    fn set_subtitle_style(&mut self, _style: &SubtitleStyle) -> Result<()> { Ok(()) }
+    fn set_video_color(&mut self, _color: VideoColor) -> Result<()> { Ok(()) }
+    fn set_video_zoom(&mut self, _zoom: f64) -> Result<()> { Ok(()) }
+    fn set_video_rotate(&mut self, _degrees: i32) -> Result<()> { Ok(()) }
+    fn set_deinterlace(&mut self, _enabled: bool) -> Result<()> { Ok(()) }
+    fn set_deband(&mut self, _enabled: bool) -> Result<()> { Ok(()) }
+    fn set_tone_mapping(&mut self, _tm: ToneMapping) -> Result<()> { Ok(()) }
+    fn set_video_flip(&mut self, _hflip: bool, _vflip: bool) -> Result<()> { Ok(()) }
+    fn set_audio_channels(&mut self, _ch: AudioChannels) -> Result<()> { Ok(()) }
+    fn set_pitch_correction(&mut self, _enabled: bool) -> Result<()> { Ok(()) }
+    fn add_audio_file(&mut self, _path: &str) -> Result<()> { Ok(()) }
+    fn send_raw_command(&mut self, _args: &[&str]) -> Result<()> { Ok(()) }
+    fn set_ab_loop(&mut self, _a: Option<f64>, _b: Option<f64>) -> Result<()> { Ok(()) }
+    fn frame_step(&mut self, _forward: bool) -> Result<()> { Ok(()) }
+    fn screenshot(&mut self, _path: &str, _mode: ScreenshotMode) -> Result<()> { Ok(()) }
+    fn set_chapter(&mut self, _index: i64) -> Result<()> { Ok(()) }
+    fn set_raw_option(&mut self, _key: &str, _value: &str) -> Result<()> { Ok(()) }
+    fn set_video_window(&mut self, _handle: usize) -> Result<()> { Ok(()) }
+}
+
+/// Backend returned only when an engine failed to initialize so callers always get
+/// explicit errors and `open()` can never falsely transition to `PlaybackStatus::Playing`.
+pub struct FailedBackend {
+    engine_name: &'static str,
+    reason: String,
+}
+
+impl FailedBackend {
+    pub fn new(engine_name: &'static str, reason: impl Into<String>) -> Self {
+        Self {
+            engine_name,
+            reason: reason.into(),
+        }
+    }
+
+    fn fail<T>(&self) -> Result<T> {
+        Err(ViduError::EngineUnavailable {
+            engine: self.engine_name,
+            reason: self.reason.clone(),
+        })
+    }
+}
+
+impl PlaybackBackend for FailedBackend {
+    fn name(&self) -> &'static str { self.engine_name }
+    fn is_real_engine(&self) -> bool { false }
+    fn load(&mut self, _source: &str) -> Result<()> { self.fail() }
+    fn set_paused(&mut self, _paused: bool) -> Result<()> { self.fail() }
+    fn stop(&mut self) -> Result<()> { Ok(()) }
+    fn seek_absolute(&mut self, _seconds: f64) -> Result<()> { self.fail() }
+    fn seek_relative(&mut self, _delta_seconds: f64) -> Result<()> { self.fail() }
+    fn set_volume(&mut self, _volume: f64) -> Result<()> { self.fail() }
+    fn set_muted(&mut self, _muted: bool) -> Result<()> { self.fail() }
+    fn set_speed(&mut self, _speed: f64) -> Result<()> { self.fail() }
+    fn select_audio_track(&mut self, _id: Option<i64>) -> Result<()> { self.fail() }
+    fn select_subtitle_track(&mut self, _id: Option<i64>) -> Result<()> { self.fail() }
+    fn add_subtitle_file(&mut self, _path: &str) -> Result<()> { self.fail() }
+    fn apply_profile(&mut self, _profile: MemoryProfile, _audio_only: bool) -> Result<()> { self.fail() }
 }

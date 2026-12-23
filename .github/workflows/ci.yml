@@ -28,8 +28,8 @@ jobs:
             echo "Release $TAG already exists; assets will be updated."
           else
             gh release create "$TAG" \
-              --title "Vidu $TAG — نسخهٔ یک‌پارچه و راست‌چین" \
-              --notes "نسخهٔ $TAG پخش‌کنندهٔ Vidu با رابط کامل راست‌چین (RTL) و فایل‌های دانلودی یک‌پارچه (شامل libmpv در بسته‌های ویندوز و اندروید + پکیج .deb برای لینوکس). راهنمای کامل در README.md آمده است." \
+              --title "Vidu $TAG — موتور بومی Rust و رابط راست‌چین" \
+              --notes "نسخهٔ $TAG پخش‌کنندهٔ Vidu با موتور مستقل Rust روی ویندوز (FFmpeg 8.1.4 LGPL + WASAPI + D3D11 بدون libmpv)، نوار شناور پایین و زیرنویس فارسی. راهنمای کامل در README.md و docs/rewrite-status.md آمده است." \
               --latest
           fi
 
@@ -41,39 +41,57 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
-      - run: cargo build --workspace --release
-      - name: Build Windows Installer (.exe) and clean Portable (.zip)
+      - name: Verify default (mpv compat) workspace tests
+        run: cargo test --workspace --locked
+      - name: Verify independent native feature graph and tests
+        run: |
+          cargo test -p vidu-core --locked --no-default-features --features native
+          cargo test -p vidu-ffi --locked --no-default-features --features native
+          cargo tree -p vidu-desktop --locked --no-default-features --features native -e features
+      - name: Package independent Windows native Portable (.zip), Installer (.exe) & SHA256SUMS
         shell: pwsh
         run: |
           $ver = "${{ github.ref_name }}".TrimStart("v")
-          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = "0.2.1" }
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = "0.3.0" }
 
-          New-Item -ItemType Directory -Force -Path dist/vidu-portable | Out-Null
-          Copy-Item target/release/vidu-desktop.exe, LICENSE, THIRD_PARTY_NOTICES.txt dist/vidu-portable/
-          powershell -ExecutionPolicy Bypass -File scripts/fetch-libmpv-windows.ps1 -OutDir dist/vidu-portable
-          Compress-Archive -Path dist/vidu-portable/* -DestinationPath "dist/Vidu-${ver}-Portable-x64.zip" -Force
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          pwsh -ExecutionPolicy Bypass -File scripts/package-windows-native.ps1 -Version $ver -RequireInstaller
 
+          # Build developer SDK separately (kept out of end-user zip/installer).
+          cargo build -p vidu-cli -p vidu-ffi --release --locked --no-default-features --features native
           New-Item -ItemType Directory -Force -Path dist/vidu-sdk | Out-Null
           Copy-Item target/release/vidu-cli.exe, target/release/vidu_ffi.dll, crates/vidu-ffi/include/vidu.h, LICENSE, THIRD_PARTY_NOTICES.txt dist/vidu-sdk/
           Compress-Archive -Path dist/vidu-sdk/* -DestinationPath "dist/vidu-sdk-windows-x64.zip" -Force
 
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
-          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
-            $iscc = @{ Source = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
-          }
-          if (-not $iscc) {
-            choco install innosetup -y --no-progress | Out-Null
-            $iscc = @{ Source = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
-          }
-          & $iscc.Source "/DAppVersion=$ver" packaging\windows\vidu.iss
-          Get-ChildItem dist\Vidu-*.exe, dist\Vidu-*.zip, dist\vidu-sdk-*.zip
+          Get-ChildItem dist/Vidu-*.exe, dist/Vidu-*.zip, dist/SHA256SUMS.txt, dist/vidu-sdk-*.zip
+      - name: Smoke-test native CLI & FFI against pinned FFmpeg with zero libmpv
+        shell: pwsh
+        run: |
+          $ffBin = Get-ChildItem third_party/ffmpeg-win64 -Directory | ForEach-Object { Join-Path $_.FullName "bin" } | Select-Object -First 1
+          $env:VIDU_FFMPEG_DIR = $ffBin
+          $tmp = Join-Path $env:RUNNER_TEMP "vidu_ci_media"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          & "$ffBin\ffmpeg.exe" -y -hide_banner -loglevel error -f lavfi -i "testsrc2=size=640x360:rate=30,drawbox=x=40:y=40:w=120:h=120:color=white:t=fill:enable='lt(mod(t,2),0.066)'" -f lavfi -i "aevalsrc=exprs='0.3*sin(2*PI*880*t)*lt(mod(t,2),0.066)':s=48000" -t 12 -c:v libopenh264 -b:v 1500k -g 60 -pix_fmt yuv420p -c:a aac -movflags +faststart "$tmp\vidu-sync.mp4"
+          [System.IO.File]::WriteAllText("$tmp\vidu-sync.fa.srt", "1`r`n00:00:00,200 --> 00:00:04,000`r`nسلام Vidu تست CI`r`n", (New-Object System.Text.UTF8Encoding($false)))
+          $bad = New-Object byte[] 256; (New-Object Random 42).NextBytes($bad); [System.IO.File]::WriteAllBytes("$tmp\vidu-corrupt.mp4", $bad)
+          $env:VIDU_TEST_MEDIA_DIR = $tmp
+          cargo test -p vidu-core --test native_playback --locked --no-default-features --features native
+          # Verify clean portable zip extraction in path with spaces & Persian characters.
+          $pDir = Join-Path $env:RUNNER_TEMP "ویدیو تست\Vidu"
+          New-Item -ItemType Directory -Force -Path $pDir | Out-Null
+          $zip = Get-ChildItem dist/Vidu-*-Portable-x64.zip | Select-Object -First 1
+          Expand-Archive -Path $zip.FullName -DestinationPath $pDir -Force
+          if (Test-Path (Join-Path $pDir "libmpv-2.dll")) { throw "libmpv-2.dll must NOT be in native portable zip!" }
+          if (-not (Test-Path (Join-Path $pDir "vidu.portable"))) { throw "vidu.portable marker missing!" }
       - uses: actions/upload-artifact@v4
         with:
-          name: vidu-windows-x64
+          name: vidu-windows-x64-native
           path: |
             dist/Vidu-*-Setup-x64.exe
             dist/Vidu-*-Portable-x64.zip
+            dist/SHA256SUMS.txt
             dist/vidu-sdk-windows-x64.zip
       - name: Upload Windows assets to Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -81,7 +99,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" dist/Vidu-*-Setup-x64.exe dist/Vidu-*-Portable-x64.zip dist/vidu-sdk-windows-x64.zip --clobber
+        run: gh release upload "$TAG" dist/Vidu-*-Setup-x64.exe dist/Vidu-*-Portable-x64.zip dist/SHA256SUMS.txt dist/vidu-sdk-windows-x64.zip --clobber
 
   desktop-linux:
     needs: [create-release]
@@ -93,12 +111,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux windowing/font libs
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libfontconfig1-dev dpkg-dev
-      - run: cargo test --workspace
-      - run: cargo build --workspace --release
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --release --locked
       - name: Package Linux tar.gz and single-install .deb
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="0.2.0"; fi
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="0.3.0"; fi
 
           mkdir -p dist/vidu-linux-x64
           cp target/release/vidu-desktop target/release/vidu-cli target/release/libvidu_ffi.so crates/vidu-ffi/include/vidu.h LICENSE THIRD_PARTY_NOTICES.txt README.md dist/vidu-linux-x64/
@@ -117,7 +135,7 @@ jobs:
           Architecture: amd64
           Depends: libmpv2 | libmpv1, libxkbcommon0, libwayland-client0, libx11-6, libfontconfig1
           Maintainer: Vidu Contributors
-          Description: Low-RAM universal video/audio player built in Rust + libmpv
+          Description: Low-RAM universal video/audio player built in Rust
           EOF
           cat > "$DEB/usr/share/applications/vidu.desktop" <<EOF
           [Desktop Entry]

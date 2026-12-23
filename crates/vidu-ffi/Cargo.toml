@@ -8,6 +8,11 @@ description = "C ABI bridge for Vidu Core (Android JNI, iOS Swift/ObjC, and exte
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+default = ["mpv"]
+mpv = ["vidu-core/mpv"]
+native = ["vidu-core/native"]
+
 [dependencies]
 serde_json.workspace = true
 vidu-core.workspace = true

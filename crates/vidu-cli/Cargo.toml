@@ -5,5 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Lightweight mpv-inspired command-line frontend for Vidu"
 
+[features]
+default = ["mpv"]
+mpv = ["vidu-core/mpv"]
+native = ["vidu-core/native"]
+
 [dependencies]
 vidu-core.workspace = true

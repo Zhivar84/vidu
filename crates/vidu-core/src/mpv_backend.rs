@@ -15,8 +15,7 @@ use crate::controls::{
 use crate::error::{Result, ViduError};
 use crate::media::{classify_source, display_title, TrackInfo, TrackKind};
 use crate::profile::MemoryProfile;
-use crate::state::{PlaybackStatus, PlayerEvent};
-use crossbeam_channel::Sender;
+use crate::state::{EventBus, PlaybackStatus, PlayerEvent};
 use libloading::Library;
 use serde::Deserialize;
 use std::ffi::{c_char, c_int, c_ulong, c_void, CStr, CString};
@@ -307,7 +306,7 @@ pub struct MpvBackend {
 
 impl MpvBackend {
     pub fn try_new(
-        tx: Sender<PlayerEvent>,
+        bus: EventBus,
         profile: MemoryProfile,
         audio_only: bool,
         custom_path: Option<&Path>,
@@ -402,7 +401,7 @@ impl MpvBackend {
         let thread_shutdown = Arc::clone(&shutdown);
         let event_thread = thread::Builder::new()
             .name("vidu-mpv-events".into())
-            .spawn(move || event_loop(thread_api, handle_addr, thread_shutdown, tx))
+            .spawn(move || event_loop(thread_api, handle_addr, thread_shutdown, bus))
             .map_err(|e| {
                 unsafe { (api.terminate_destroy)(handle) };
                 ViduError::Io(e)
@@ -676,7 +675,7 @@ impl Drop for MpvBackend {
     }
 }
 
-fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, tx: Sender<PlayerEvent>) {
+fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, bus: EventBus) {
     let handle = handle_addr as *mut MpvHandle;
     let mut last_width: u32 = 0;
     let mut last_height: u32 = 0;
@@ -692,11 +691,11 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
         match ev.event_id {
             MPV_EVENT_NONE => continue,
             MPV_EVENT_SHUTDOWN => {
-                let _ = tx.try_send(PlayerEvent::StateChanged(PlaybackStatus::Stopped));
+                bus.push(PlayerEvent::StateChanged(PlaybackStatus::Stopped));
                 break;
             }
             MPV_EVENT_START_FILE => {
-                let _ = tx.try_send(PlayerEvent::StateChanged(PlaybackStatus::Loading));
+                bus.push(PlayerEvent::StateChanged(PlaybackStatus::Loading));
             }
             MPV_EVENT_FILE_LOADED => {
                 let title = get_string_prop(&api, handle, "media-title")
@@ -704,18 +703,18 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                     .unwrap_or_else(|| "رسانه".into());
                 let path = get_string_prop(&api, handle, "path").unwrap_or_default();
                 let kind = classify_source(&path);
-                let _ = tx.try_send(PlayerEvent::MediaLoaded {
+                bus.push(PlayerEvent::MediaLoaded {
                     title,
                     kind,
                     duration_secs: last_dur,
                 });
-                let _ = tx.try_send(PlayerEvent::StateChanged(PlaybackStatus::Playing));
+                bus.push(PlayerEvent::StateChanged(PlaybackStatus::Playing));
             }
             MPV_EVENT_PLAYBACK_RESTART => {
                 let paused = get_string_prop(&api, handle, "pause")
                     .map(|v| v == "yes")
                     .unwrap_or(false);
-                let _ = tx.try_send(PlayerEvent::StateChanged(if paused {
+                bus.push(PlayerEvent::StateChanged(if paused {
                     PlaybackStatus::Paused
                 } else {
                     PlaybackStatus::Playing
@@ -730,12 +729,16 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                     } else {
                         None
                     };
-                    let _ = tx.try_send(PlayerEvent::StateChanged(if error.is_some() {
+                    bus.push(PlayerEvent::StateChanged(if error.is_some() {
                         PlaybackStatus::Error
                     } else {
                         PlaybackStatus::Ended
                     }));
-                    let _ = tx.try_send(PlayerEvent::EndOfFile { reached_eof, error });
+                    bus.push(PlayerEvent::EndOfFile {
+                        generation: 0,
+                        reached_eof,
+                        error,
+                    });
                 }
             }
             MPV_EVENT_LOG_MESSAGE => {
@@ -745,7 +748,7 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                     let prefix = unsafe { cstr_to_string(msg.prefix) };
                     let text = unsafe { cstr_to_string(msg.text) };
                     let full = format!("[{level}][{prefix}] {}", text.trim_end());
-                    let _ = tx.try_send(PlayerEvent::LogMessage { level, text: full });
+                    bus.push(PlayerEvent::LogMessage { level, text: full });
                 }
             }
             MPV_EVENT_PROPERTY_CHANGE => {
@@ -759,21 +762,21 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                 match ev.reply_userdata {
                     OBS_TIME_POS if prop.format == MPV_FORMAT_DOUBLE => {
                         last_pos = unsafe { *(prop.data as *const f64) };
-                        let _ = tx.try_send(PlayerEvent::PositionChanged {
+                        bus.push(PlayerEvent::PositionChanged {
                             position_secs: last_pos,
                             duration_secs: last_dur,
                         });
                     }
                     OBS_DURATION if prop.format == MPV_FORMAT_DOUBLE => {
                         last_dur = unsafe { *(prop.data as *const f64) };
-                        let _ = tx.try_send(PlayerEvent::PositionChanged {
+                        bus.push(PlayerEvent::PositionChanged {
                             position_secs: last_pos,
                             duration_secs: last_dur,
                         });
                     }
                     OBS_PAUSE if prop.format == MPV_FORMAT_FLAG => {
                         let paused = unsafe { *(prop.data as *const c_int) != 0 };
-                        let _ = tx.try_send(PlayerEvent::StateChanged(if paused {
+                        bus.push(PlayerEvent::StateChanged(if paused {
                             PlaybackStatus::Paused
                         } else {
                             PlaybackStatus::Playing
@@ -784,27 +787,27 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                         let muted = get_string_prop(&api, handle, "mute")
                             .map(|v| v == "yes")
                             .unwrap_or(false);
-                        let _ = tx.try_send(PlayerEvent::VolumeChanged { volume, muted });
+                        bus.push(PlayerEvent::VolumeChanged { volume, muted });
                     }
                     OBS_MUTE if prop.format == MPV_FORMAT_FLAG => {
                         let muted = unsafe { *(prop.data as *const c_int) != 0 };
                         let volume = get_string_prop(&api, handle, "volume")
                             .and_then(|v| v.parse::<f64>().ok())
                             .unwrap_or(85.0);
-                        let _ = tx.try_send(PlayerEvent::VolumeChanged { volume, muted });
+                        bus.push(PlayerEvent::VolumeChanged { volume, muted });
                     }
                     OBS_SPEED if prop.format == MPV_FORMAT_DOUBLE => {
                         let speed = unsafe { *(prop.data as *const f64) };
-                        let _ = tx.try_send(PlayerEvent::SpeedChanged(speed));
+                        bus.push(PlayerEvent::SpeedChanged(speed));
                     }
                     OBS_CACHE_END if prop.format == MPV_FORMAT_DOUBLE => {
                         let buffered = unsafe { *(prop.data as *const f64) };
-                        let _ = tx.try_send(PlayerEvent::BufferedChanged(buffered));
+                        bus.push(PlayerEvent::BufferedChanged(buffered));
                     }
                     OBS_WIDTH if prop.format == MPV_FORMAT_INT64 => {
                         let w = unsafe { *(prop.data as *const i64) }.max(0) as u32;
                         last_width = w;
-                        let _ = tx.try_send(PlayerEvent::VideoDimensions {
+                        bus.push(PlayerEvent::VideoDimensions {
                             width: last_width,
                             height: last_height,
                         });
@@ -812,7 +815,7 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                     OBS_HEIGHT if prop.format == MPV_FORMAT_INT64 => {
                         let h = unsafe { *(prop.data as *const i64) }.max(0) as u32;
                         last_height = h;
-                        let _ = tx.try_send(PlayerEvent::VideoDimensions {
+                        bus.push(PlayerEvent::VideoDimensions {
                             width: last_width,
                             height: last_height,
                         });
@@ -825,41 +828,41 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                         } else {
                             Some(val)
                         };
-                        let _ = tx.try_send(PlayerEvent::HwdecChanged(active));
+                        bus.push(PlayerEvent::HwdecChanged(active));
                     }
                     OBS_TRACK_LIST if prop.format == MPV_FORMAT_STRING => {
                         let ptr = unsafe { *(prop.data as *const *const c_char) };
                         let json = unsafe { cstr_to_string(ptr) };
                         let tracks = parse_track_list_json(&json);
-                        let _ = tx.try_send(PlayerEvent::TracksUpdated(tracks));
+                        bus.push(PlayerEvent::TracksUpdated(tracks));
                     }
                     OBS_VIDEO_CODEC if prop.format == MPV_FORMAT_STRING => {
                         let ptr = unsafe { *(prop.data as *const *const c_char) };
                         let val = unsafe { cstr_to_string(ptr) };
-                        let _ = tx.try_send(PlayerEvent::VideoCodecChanged(
+                        bus.push(PlayerEvent::VideoCodecChanged(
                             (!val.is_empty()).then_some(val),
                         ));
                     }
                     OBS_AUDIO_CODEC if prop.format == MPV_FORMAT_STRING => {
                         let ptr = unsafe { *(prop.data as *const *const c_char) };
                         let val = unsafe { cstr_to_string(ptr) };
-                        let _ = tx.try_send(PlayerEvent::AudioCodecChanged(
+                        bus.push(PlayerEvent::AudioCodecChanged(
                             (!val.is_empty()).then_some(val),
                         ));
                     }
                     OBS_FPS if prop.format == MPV_FORMAT_DOUBLE => {
                         let fps = unsafe { *(prop.data as *const f64) };
-                        let _ = tx.try_send(PlayerEvent::FpsChanged(fps));
+                        bus.push(PlayerEvent::FpsChanged(fps));
                     }
                     OBS_CHAPTER_LIST if prop.format == MPV_FORMAT_STRING => {
                         let ptr = unsafe { *(prop.data as *const *const c_char) };
                         let json = unsafe { cstr_to_string(ptr) };
                         let chapters = parse_chapter_list_json(&json);
-                        let _ = tx.try_send(PlayerEvent::ChaptersUpdated(chapters));
+                        bus.push(PlayerEvent::ChaptersUpdated(chapters));
                     }
                     OBS_CHAPTER if prop.format == MPV_FORMAT_INT64 => {
                         let idx = unsafe { *(prop.data as *const i64) };
-                        let _ = tx.try_send(PlayerEvent::ChapterChanged(idx));
+                        bus.push(PlayerEvent::ChapterChanged(idx));
                     }
                     _ => {}
                 }

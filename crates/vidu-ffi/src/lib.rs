@@ -450,6 +450,58 @@ pub extern "C" fn vidu_poll_snapshot(
     })
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ViduTelemetryV2 {
+    pub queued_packet_bytes: u64,
+    pub live_video_frames: u64,
+    pub presented_frames: u64,
+    pub dropped_frames: u64,
+    pub consumed_audio_samples: u64,
+    pub generation: u64,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_poll_telemetry_v2(
+    handle: *mut ViduHandle,
+    out_telemetry: *mut ViduTelemetryV2,
+) -> i32 {
+    if out_telemetry.is_null() {
+        return VIDU_ERR_NULL;
+    }
+    with_handle(handle, |p| {
+        let _ = p.poll_events();
+        let s = &p.snapshot;
+        let out = ViduTelemetryV2 {
+            queued_packet_bytes: s.queued_packet_bytes as u64,
+            live_video_frames: s.live_video_frames as u64,
+            presented_frames: s.presented_frames,
+            dropped_frames: s.dropped_frames,
+            consumed_audio_samples: s.consumed_audio_samples,
+            generation: s.generation,
+        };
+        unsafe { *out_telemetry = out };
+        VIDU_OK
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_active_subtitle_string(handle: *mut ViduHandle) -> *mut c_char {
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let inner = unsafe { &*handle };
+        let Some(ref cue) = inner.player.snapshot.active_subtitle else {
+            return ptr::null_mut();
+        };
+        CString::new(cue.replace('\0', ""))
+            .map(CString::into_raw)
+            .unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn vidu_tracks_json(handle: *mut ViduHandle) -> *mut c_char {
     if handle.is_null() {

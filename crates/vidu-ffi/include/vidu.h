@@ -105,8 +105,24 @@ int32_t vidu_toggle_sub_visibility(ViduHandle *handle);
 int32_t vidu_cycle_audio_channels(ViduHandle *handle);
 int32_t vidu_toggle_pitch_correction(ViduHandle *handle);
 
+/* Versioned telemetry extension (v2) preserving ViduSnapshot binary layout. */
+typedef struct ViduTelemetryV2 {
+    uint64_t queued_packet_bytes;
+    uint64_t live_video_frames;
+    uint64_t presented_frames;
+    uint64_t dropped_frames;
+    uint64_t consumed_audio_samples;
+    uint64_t generation;
+} ViduTelemetryV2;
+
 /* Drains backend events and fills out_snapshot. Call on UI tick (~30-60 Hz or on event). */
 int32_t vidu_poll_snapshot(ViduHandle *handle, ViduSnapshot *out_snapshot);
+
+/* Returns live queue/frame/audio telemetry (v2 extension). */
+int32_t vidu_poll_telemetry_v2(ViduHandle *handle, ViduTelemetryV2 *out_telemetry);
+
+/* Returns the active subtitle cue as UTF-8, or NULL if none. Free with vidu_string_free(). */
+char *vidu_active_subtitle_string(ViduHandle *handle);
 
 /* Returns a newly allocated UTF-8 JSON array of tracks; free with vidu_string_free(). */
 char *vidu_tracks_json(ViduHandle *handle);

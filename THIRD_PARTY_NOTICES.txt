@@ -3,21 +3,36 @@ THIRD-PARTY NOTICES
 
 Vidu source code is licensed under LGPL-2.1-or-later (see LICENSE).
 
-Standalone release bundles dynamically include prebuilt libmpv binaries from
-upstream open-source projects so users can run Vidu from a single download:
+1. Windows x64 `native` release bundles (v0.3.0+)
+   Vidu dynamically loads pinned shared FFmpeg 8.1.4 LGPL libraries via
+   `libloading` (no `mpv.exe`, no `ffmpeg.exe`, and no `libmpv-2.dll` are
+   executed, linked, or bundled in the Windows native packages).
 
-1. Windows (`libmpv-2.dll`)
-   Source: https://github.com/shinchiro/mpv-winbuild-cmake/releases
-   Note: Prebuilt FFmpeg/libmpv binaries may include GPL components; refer to
-   upstream build flags and licenses. The DLL is dynamically loaded and can be
-   replaced by any compatible `libmpv-2.dll`.
+   Bundled DLLs:
+     - avutil-60.dll
+     - swresample-6.dll
+     - swscale-9.dll
+     - avcodec-62.dll
+     - avformat-62.dll
 
-2. Android (`libmpv.so`)
-   Source: https://github.com/media-kit/libmpv-android-video-build/releases (v1.1.11, `full` variant)
-   Built from mpv + FFmpeg + libass + libplacebo for Android (`arm64-v8a`, `armeabi-v7a`).
-   The shared library is dynamically loaded and replaceable.
+   Source archive:
+     https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-23-12-40/ffmpeg-n8.1.4-43-gfc652537fd-win64-lgpl-shared-8.1.zip
+   SHA-256:
+     046d88b422db18a2cc5b6dc965f2efbaba7d199227bf2ed190b619654f4ddfc7
+   License:
+     LGPL-3.0-or-later (`--enable-version3`, no `--enable-gpl` / libx264 / libx265).
+     Corresponding FFmpeg source code and build scripts are available from
+     https://github.com/FFmpeg-Builds/FFmpeg-Builds and https://ffmpeg.org/download.html.
+     The shared DLLs remain dynamically loaded and user-replaceable.
+
+2. Legacy / Cross-platform compatibility backends (non-Windows native targets)
+   Android (`libmpv.so`):
+     Source: https://github.com/media-kit/libmpv-android-video-build/releases (v1.1.11, `full` variant)
+     Built from mpv + FFmpeg + libass + libplacebo for Android (`arm64-v8a`, `armeabi-v7a`).
+   Windows legacy `mpv` feature (v0.2.x preserved tags only):
+     Source: https://github.com/shinchiro/mpv-winbuild-cmake/releases
 
 3. Rust crates (Cargo.lock)
    winit (Apache-2.0), softbuffer (MIT OR Apache-2.0), cosmic-text (MIT OR Apache-2.0),
-   libloading (ISC), serde/serde_json/toml/thiserror/dirs/crossbeam-channel/parking_lot
-   (MIT OR Apache-2.0).
+   libloading (ISC), windows-sys (MIT OR Apache-2.0), serde/serde_json/toml/thiserror/
+   dirs/crossbeam-channel/parking_lot (MIT OR Apache-2.0).

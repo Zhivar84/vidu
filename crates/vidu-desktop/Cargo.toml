@@ -3,7 +3,12 @@ name = "vidu-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Sleek, low-RAM desktop frontend for Vidu (winit + softbuffer + cosmic-text + native libmpv embedding)"
+description = "Sleek, low-RAM desktop frontend for Vidu (winit + softbuffer + cosmic-text + native Rust playback)"
+
+[features]
+default = ["mpv"]
+mpv = ["vidu-core/mpv"]
+native = ["vidu-core/native"]
 
 [dependencies]
 cosmic-text = "0.12.1"

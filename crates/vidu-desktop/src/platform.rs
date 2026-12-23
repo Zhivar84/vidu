@@ -193,6 +193,237 @@ unsafe fn create_win32_child(
     Some(hwnd)
 }
 
+/// Per-pixel alpha-blended Win32 owned popup overlay rendered via `UpdateLayeredWindow`.
+/// Allows floating semi-transparent OSC controls, Persian subtitles, menus, and stats
+/// directly over a playing D3D11/libmpv video HWND without resizing or blacking out video.
+pub struct OverlayHost {
+    #[cfg(target_os = "windows")]
+    hwnd: isize,
+    #[cfg(target_os = "windows")]
+    parent_hwnd: isize,
+    #[cfg(target_os = "windows")]
+    visible: Cell<bool>,
+    #[cfg(not(target_os = "windows"))]
+    _placeholder: (),
+}
+
+impl OverlayHost {
+    pub fn create(parent: &Window) -> Option<Self> {
+        #[cfg(target_os = "windows")]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let handle = parent.window_handle().ok()?;
+            let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+                return None;
+            };
+            let parent_hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            let hwnd = unsafe { create_layered_overlay(parent_hwnd) }?;
+            Some(Self {
+                hwnd: hwnd as isize,
+                parent_hwnd: parent_hwnd as isize,
+                visible: Cell::new(false),
+            })
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = parent;
+            None
+        }
+    }
+
+    pub fn hide(&self) {
+        #[cfg(target_os = "windows")]
+        if self.visible.get() {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    self.hwnd as windows_sys::Win32::Foundation::HWND,
+                    windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                );
+            }
+            self.visible.set(false);
+        }
+    }
+
+    /// Uploads a premultiplied ARGB (`0xAARRGGBB`) buffer aligned to the parent client area.
+    pub fn present_argb(&self, argb: &[u32], width: u32, height: u32) {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            use windows_sys::Win32::Foundation::{POINT, SIZE};
+            use windows_sys::Win32::Graphics::Gdi::{
+                ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+                GetDC, ReleaseDC, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
+                BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                ShowWindow, UpdateLayeredWindow, SW_SHOWNOACTIVATE, ULW_ALPHA,
+            };
+            if width < 4 || height < 4 || argb.len() < (width as usize * height as usize) {
+                self.hide();
+                return;
+            }
+            let parent = self.parent_hwnd as windows_sys::Win32::Foundation::HWND;
+            let hwnd = self.hwnd as windows_sys::Win32::Foundation::HWND;
+            let mut origin = POINT { x: 0, y: 0 };
+            if ClientToScreen(parent, &mut origin) == 0 {
+                return;
+            }
+
+            let screen_dc = GetDC(std::ptr::null_mut());
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width as i32,
+                    biHeight: -(height as i32), // top-down DIB
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [std::mem::zeroed()],
+            };
+            let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+            let dib = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            if !dib.is_null() && !bits.is_null() {
+                std::ptr::copy_nonoverlapping(
+                    argb.as_ptr() as *const u8,
+                    bits as *mut u8,
+                    width as usize * height as usize * 4,
+                );
+                let old = SelectObject(mem_dc, dib);
+                let dst_pos = POINT { x: origin.x, y: origin.y };
+                let src_pos = POINT { x: 0, y: 0 };
+                let size = SIZE {
+                    cx: width as i32,
+                    cy: height as i32,
+                };
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                let _ = UpdateLayeredWindow(
+                    hwnd,
+                    screen_dc,
+                    &dst_pos,
+                    &size,
+                    mem_dc,
+                    &src_pos,
+                    0,
+                    &blend,
+                    ULW_ALPHA,
+                );
+                if !self.visible.get() {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    self.visible.set(true);
+                }
+                SelectObject(mem_dc, old);
+                DeleteObject(dib);
+            }
+            DeleteDC(mem_dc);
+            ReleaseDC(std::ptr::null_mut(), screen_dc);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (argb, width, height);
+        }
+    }
+
+    pub fn sync_position(&self) {
+        #[cfg(target_os = "windows")]
+        if self.visible.get() {
+            unsafe {
+                use windows_sys::Win32::Foundation::POINT;
+                use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                };
+                let mut origin = POINT { x: 0, y: 0 };
+                if ClientToScreen(
+                    self.parent_hwnd as windows_sys::Win32::Foundation::HWND,
+                    &mut origin,
+                ) != 0
+                {
+                    SetWindowPos(
+                        self.hwnd as windows_sys::Win32::Foundation::HWND,
+                        std::ptr::null_mut(),
+                        origin.x,
+                        origin.y,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+}
+
+impl Drop for OverlayHost {
+    fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(
+                self.hwnd as windows_sys::Win32::Foundation::HWND,
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn create_layered_overlay(
+    owner: windows_sys::Win32::Foundation::HWND,
+) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, RegisterClassW, WNDCLASSW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+    };
+
+    let class_name: Vec<u16> = OsStr::new("ViduLayeredOverlay")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let wc = WNDCLASSW {
+        style: 0,
+        lpfnWndProc: Some(DefWindowProcW),
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: hinstance,
+        hIcon: std::ptr::null_mut(),
+        hCursor: std::ptr::null_mut(),
+        hbrBackground: std::ptr::null_mut(),
+        lpszMenuName: std::ptr::null(),
+        lpszClassName: class_name.as_ptr(),
+    };
+    let _ = unsafe { RegisterClassW(&wc) };
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            class_name.as_ptr(),
+            std::ptr::null(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            owner,
+            std::ptr::null_mut(),
+            hinstance,
+            std::ptr::null(),
+        )
+    };
+    (!hwnd.is_null()).then_some(hwnd)
+}
+
 /// Opens a native file dialog accepting all video, audio, subtitle, and playlist formats.
 pub fn open_media_dialog() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]

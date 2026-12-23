@@ -41,6 +41,7 @@ pub struct Canvas<'a> {
     pub pixels: &'a mut [u32],
     pub width: usize,
     pub height: usize,
+    pub argb_mode: bool,
 }
 
 impl<'a> Canvas<'a> {
@@ -49,7 +50,21 @@ impl<'a> Canvas<'a> {
             pixels,
             width,
             height,
+            argb_mode: false,
         }
+    }
+
+    pub fn new_argb(pixels: &'a mut [u32], width: usize, height: usize) -> Self {
+        Self {
+            pixels,
+            width,
+            height,
+            argb_mode: true,
+        }
+    }
+
+    pub fn clear_transparent(&mut self) {
+        self.pixels.fill(0);
     }
 
     pub fn clear(&mut self, color: Rgb) {
@@ -57,7 +72,7 @@ impl<'a> Canvas<'a> {
     }
 
     #[inline]
-    pub fn blend_px(&mut self, x: i32, y: i32, color: Rgb, alpha: f32) {
+    pub fn blend_px_alpha(&mut self, x: i32, y: i32, color: Rgb, alpha: f32) {
         if x < 0 || y < 0 || alpha <= 0.002 {
             return;
         }
@@ -68,6 +83,21 @@ impl<'a> Canvas<'a> {
         }
         let a = alpha.clamp(0.0, 1.0);
         let idx = uy * self.width + ux;
+        if self.argb_mode {
+            // Porter-Duff SrcOver into premultiplied ARGB pixel (0xAARRGGBB).
+            let dst = self.pixels[idx];
+            let da = ((dst >> 24) & 0xFF) as f32 / 255.0;
+            let dr = ((dst >> 16) & 0xFF) as f32;
+            let dg = ((dst >> 8) & 0xFF) as f32;
+            let db = (dst & 0xFF) as f32;
+            let out_a = (a + da * (1.0 - a)).clamp(0.0, 1.0);
+            let out_r = (color.r as f32 * a + dr * (1.0 - a)).clamp(0.0, 255.0) as u32;
+            let out_g = (color.g as f32 * a + dg * (1.0 - a)).clamp(0.0, 255.0) as u32;
+            let out_b = (color.b as f32 * a + db * (1.0 - a)).clamp(0.0, 255.0) as u32;
+            let oa = (out_a * 255.0).round().clamp(0.0, 255.0) as u32;
+            self.pixels[idx] = (oa << 24) | (out_r << 16) | (out_g << 8) | out_b;
+            return;
+        }
         if a >= 0.998 {
             self.pixels[idx] = color.to_u32();
             return;
@@ -81,6 +111,11 @@ impl<'a> Canvas<'a> {
         let ng = (color.g as f32 * a + dg * inv) as u32;
         let nb = (color.b as f32 * a + db * inv) as u32;
         self.pixels[idx] = (nr << 16) | (ng << 8) | nb;
+    }
+
+    #[inline]
+    pub fn blend_px(&mut self, x: i32, y: i32, color: Rgb, alpha: f32) {
+        self.blend_px_alpha(x, y, color, alpha);
     }
 
     pub fn fill_rect(&mut self, r: Rect, color: Rgb, alpha: f32) {

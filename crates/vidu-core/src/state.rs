@@ -4,7 +4,10 @@ use crate::controls::{
 };
 use crate::media::{MediaKind, TrackInfo};
 use crate::profile::MemoryProfile;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum PlaybackStatus {
@@ -79,6 +82,15 @@ pub struct PlayerSnapshot {
     pub tracks: Vec<TrackInfo>,
     pub selected_audio_track: Option<i64>,
     pub selected_sub_track: Option<i64>,
+    /// Currently active subtitle line (populated by native Rust subtitle engine).
+    pub active_subtitle: Option<String>,
+    /// Live queue telemetry for memory verification (Stage 4).
+    pub queued_packet_bytes: usize,
+    pub live_video_frames: usize,
+    pub presented_frames: u64,
+    pub dropped_frames: u64,
+    pub consumed_audio_samples: u64,
+    pub generation: u64,
     pub last_error: Option<String>,
 }
 
@@ -129,6 +141,13 @@ impl Default for PlayerSnapshot {
             tracks: Vec::new(),
             selected_audio_track: None,
             selected_sub_track: None,
+            active_subtitle: None,
+            queued_packet_bytes: 0,
+            live_video_frames: 0,
+            presented_frames: 0,
+            dropped_frames: 0,
+            consumed_audio_samples: 0,
+            generation: 0,
             last_error: None,
         }
     }
@@ -182,7 +201,16 @@ pub enum PlayerEvent {
     ChaptersUpdated(Vec<ChapterInfo>),
     ChapterChanged(i64),
     TracksUpdated(Vec<TrackInfo>),
+    SubtitleCueChanged(Option<String>),
+    Telemetry {
+        queued_packet_bytes: usize,
+        live_video_frames: usize,
+        presented_frames: u64,
+        dropped_frames: u64,
+        consumed_audio_samples: u64,
+    },
     EndOfFile {
+        generation: u64,
         reached_eof: bool,
         error: Option<String>,
     },
@@ -190,6 +218,132 @@ pub enum PlayerEvent {
         level: String,
         text: String,
     },
+}
+
+/// Coalescing bounded event bus that guarantees critical lifecycle events
+/// (`StateChanged`, `EndOfFile`, errors, track updates) are NEVER dropped
+/// even if the UI stalls while high-frequency position updates flood in.
+#[derive(Clone)]
+pub struct EventBus {
+    inner: Arc<Mutex<EventBusInner>>,
+}
+
+struct EventBusInner {
+    critical: VecDeque<PlayerEvent>,
+    latest_position: Option<(f64, f64)>,
+    latest_buffered: Option<f64>,
+    latest_telemetry: Option<(usize, usize, u64, u64, u64)>,
+    latest_subtitle: Option<Option<String>>,
+    /// Soft cap for non-fatal log messages only; lifecycle events are never discarded.
+    max_logs: usize,
+    queued_logs: usize,
+}
+
+impl Default for EventBus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EventBus {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(EventBusInner {
+                critical: VecDeque::with_capacity(32),
+                latest_position: None,
+                latest_buffered: None,
+                latest_telemetry: None,
+                latest_subtitle: None,
+                max_logs: 64,
+                queued_logs: 0,
+            })),
+        }
+    }
+
+    pub fn push(&self, ev: PlayerEvent) {
+        let mut inner = self.inner.lock();
+        match ev {
+            PlayerEvent::PositionChanged {
+                position_secs,
+                duration_secs,
+            } => {
+                inner.latest_position = Some((position_secs, duration_secs));
+            }
+            PlayerEvent::BufferedChanged(secs) => {
+                inner.latest_buffered = Some(secs);
+            }
+            PlayerEvent::Telemetry {
+                queued_packet_bytes,
+                live_video_frames,
+                presented_frames,
+                dropped_frames,
+                consumed_audio_samples,
+            } => {
+                inner.latest_telemetry = Some((
+                    queued_packet_bytes,
+                    live_video_frames,
+                    presented_frames,
+                    dropped_frames,
+                    consumed_audio_samples,
+                ));
+            }
+            PlayerEvent::SubtitleCueChanged(cue) => {
+                inner.latest_subtitle = Some(cue);
+            }
+            PlayerEvent::LogMessage { ref level, .. }
+                if level != "error" && level != "fatal" =>
+            {
+                if inner.queued_logs < inner.max_logs {
+                    inner.queued_logs += 1;
+                    inner.critical.push_back(ev);
+                }
+            }
+            critical => {
+                inner.critical.push_back(critical);
+            }
+        }
+    }
+
+    pub fn drain(&self) -> Vec<PlayerEvent> {
+        let mut inner = self.inner.lock();
+        let mut out = Vec::with_capacity(inner.critical.len() + 4);
+        if let Some((pos, dur)) = inner.latest_position.take() {
+            out.push(PlayerEvent::PositionChanged {
+                position_secs: pos,
+                duration_secs: dur,
+            });
+        }
+        if let Some(buf) = inner.latest_buffered.take() {
+            out.push(PlayerEvent::BufferedChanged(buf));
+        }
+        if let Some((qb, lf, pf, df, cas)) = inner.latest_telemetry.take() {
+            out.push(PlayerEvent::Telemetry {
+                queued_packet_bytes: qb,
+                live_video_frames: lf,
+                presented_frames: pf,
+                dropped_frames: df,
+                consumed_audio_samples: cas,
+            });
+        }
+        if let Some(cue) = inner.latest_subtitle.take() {
+            out.push(PlayerEvent::SubtitleCueChanged(cue));
+        }
+        while let Some(ev) = inner.critical.pop_front() {
+            if matches!(&ev, PlayerEvent::LogMessage { level, .. } if level != "error" && level != "fatal")
+            {
+                inner.queued_logs = inner.queued_logs.saturating_sub(1);
+            }
+            out.push(ev);
+        }
+        out
+    }
+
+    pub fn clear_stale_playback(&self) {
+        let mut inner = self.inner.lock();
+        inner.latest_position = None;
+        inner.latest_buffered = None;
+        inner.latest_subtitle = None;
+    }
 }
 
 /// Formats seconds as `MM:SS` or `HH:MM:SS`.

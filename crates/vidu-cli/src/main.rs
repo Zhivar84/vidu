@@ -4,11 +4,13 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 use vidu_core::{
-    all_media_extensions, format_timestamp, AspectRatio, AudioEqPreset, HwdecMode, MemoryProfile,
-    PlaybackStatus, ScreenshotMode, ViduConfig, ViduPlayer,
+    all_media_extensions, format_timestamp, AspectRatio, AudioEqPreset, EngineKind, HwdecMode,
+    MemoryProfile, PlaybackStatus, ScreenshotMode, ViduConfig, ViduPlayer,
 };
 
 struct CliArgs {
+    engine: EngineKind,
+    ffmpeg_dir: Option<PathBuf>,
     profile: Option<MemoryProfile>,
     audio_only: bool,
     force_mock: bool,
@@ -29,6 +31,8 @@ struct CliArgs {
 
 fn parse_args() -> Result<CliArgs, String> {
     let mut args = CliArgs {
+        engine: EngineKind::Default,
+        ffmpeg_dir: None,
         profile: None,
         audio_only: false,
         force_mock: false,
@@ -56,7 +60,23 @@ fn parse_args() -> Result<CliArgs, String> {
             }
             "--info" => args.show_info = true,
             "--audio-only" | "--no-video" => args.audio_only = true,
-            "--mock" => args.force_mock = true,
+            "--mock" => {
+                args.force_mock = true;
+                args.engine = EngineKind::Mock;
+            }
+            "--engine" => {
+                let val = it.next().ok_or("missing value for --engine")?;
+                args.engine = match val.to_ascii_lowercase().as_str() {
+                    "default" => EngineKind::Default,
+                    "native" => EngineKind::Native,
+                    "mpv" => EngineKind::Mpv,
+                    "mock" => EngineKind::Mock,
+                    _ => return Err(format!("unknown engine '{val}' (use default, native, mpv, mock)")),
+                };
+            }
+            "--ffmpeg-dir" => {
+                args.ffmpeg_dir = Some(PathBuf::from(it.next().ok_or("missing path for --ffmpeg-dir")?));
+            }
             "-i" | "--interactive" => args.interactive = true,
             "--profile" => {
                 let val = it.next().ok_or("missing value for --profile")?;
@@ -137,6 +157,8 @@ fn print_help() {
   --speed <0.25..4.0>                         سرعت پخش
   --start <seconds>                           شروع از ثانیه مشخص
   --sub <file>                                افزودن زیرنویس خارجی (SRT/ASS/VTT/...)
+  --engine <default|native|mpv|mock>          انتخاب صریح موتور پخش
+  --ffmpeg-dir <path>                         مسیر کتابخانه‌های FFmpeg 8.1 LGPL
   --mpv-lib <path>                            مسیر دلخواه libmpv-2.dll / libmpv.so.2
   --mock                                      اجرا با بک‌اند پیش‌نمایش
   -i, --interactive                           کنترل تعاملی
@@ -171,8 +193,18 @@ fn main() {
     if let Some(path) = args.mpv_path {
         config.mpv_library_path = Some(path);
     }
+    if let Some(dir) = args.ffmpeg_dir {
+        config.ffmpeg_library_dir = Some(dir);
+    }
 
-    let mut player = ViduPlayer::new(config, args.force_mock);
+    let engine = if args.force_mock { EngineKind::Mock } else { args.engine };
+    let mut player = match ViduPlayer::try_new(config, engine, None) {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("error: failed to initialize playback engine: {err}");
+            std::process::exit(1);
+        }
+    };
     if let Some(conf) = args.mpv_conf {
         match player.import_mpv_conf(&conf) {
             Ok(n) => println!("Imported {n} option(s) from {}", conf.display()),
@@ -192,7 +224,7 @@ fn main() {
         player.set_sleep_timer_minutes(mins);
     }
 
-    println!("Vidu CLI — {}", player.diagnostic());
+    println!("Vidu CLI — {} [engine={}]", player.diagnostic(), player.snapshot.backend_name);
     println!(
         "Profile: {} (cache budget ~{} MiB, hwdec={}, eq={}, audio-only={})",
         player.snapshot.profile.label_en(),
@@ -235,14 +267,16 @@ fn main() {
         let _ = player.poll_events();
         let s = &player.snapshot;
         print!(
-            "\r[{}] {} | {} / {} | Vol {:.0}% | {:.2}x | {}   ",
+            "\r[{}] {} | {} / {} | Vol {:.0}% | {:.2}x | F:{} D:{} A:{}   ",
             s.status.label_fa(),
             s.title,
             format_timestamp(s.position_secs),
             format_timestamp(s.duration_secs),
             s.volume,
             s.speed,
-            s.aspect_ratio.label_en()
+            s.presented_frames,
+            s.dropped_frames,
+            s.consumed_audio_samples
         );
         let _ = io::stdout().flush();
 

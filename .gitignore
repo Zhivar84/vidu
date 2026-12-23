@@ -1,4 +1,7 @@
 /target
+/dist
+/third_party
+/docs/evidence/raw
 **/*.rs.bk
 *.pdb
 *.log

@@ -1,68 +1,80 @@
-# Vidu — `v0.2.1`
+# Vidu — `0.3.0` (آزمایشی ویندوز بومی) / `v0.2.1` (پایدار)
 
-یه پخش‌کنندهٔ سبک، سریع و همه‌فرمت ویدیو و صوت (مبتنی بر **Rust + `libmpv`**) با رابط **کاملاً راست‌چین (RTL)**، بدون پنجرهٔ کنسول مزاحم، و با **فایل نصبی واقعی** و **نسخهٔ پرتابل تمیز**.
+یه پخش‌کنندهٔ سبک، سریع و همه‌فرمت ویدیو و صوت با رابط **راست‌چین (RTL)**، بدون پنجرهٔ کنسول مزاحم، و با **هستهٔ مستقل Rust** روی ویندوز `0.3.0` (**بدون `libmpv` و بدون نیاز به نصب هیچ برنامهٔ جانبی!**).
+
+> **وضعیت انتشار:** تگ عمومی `v0.3.0` هنوز زده **نشده**؛ بیلد آزمایشی ویندوز `0.3.0` از طریق Artifactهای GitHub Actions در دسترسه و لینک‌های پایدار قبلی (`v0.2.1`) دست‌نخورده مونده‌ان. گزارش کامل بازسازی و مقایسهٔ رم توی [`docs/rewrite-status.md`](docs/rewrite-status.md) هست.
 
 ---
 
-## کدوم فایل رو دانلود کنم؟ (نسخهٔ [`v0.2.1`](https://github.com/Zhivar84/vidu/releases/tag/v0.2.1))
+## چی تو `0.3.0` عوض شد؟ (بازسازی هستهٔ ویندوز با Rust)
 
-> خیلی ساده: برای ویندوز اگه **نصب معمولی** می‌خوای، اولی رو بگیر (مثل بقیه برنامه‌ها نصب می‌شه توی Start Menu و راست‌کلیک «Open with»). اگه **نصب نمی‌خوای**، دومی (Portable) رو بگیر!
+- **استقلال کامل روی ویندوز (`native`):** دیگه از `libmpv-2.dll`، `mpv.exe` یا `ffmpeg.exe` استفاده نمی‌شه؛ فقط ۵ کتابخانهٔ مشترک **FFmpeg 8.1.4 LGPL** (هش SHA-256 تثبیت‌شده) برای دموکس/دیکد لود می‌شن و **تمام کنترل پخش، صف حافظه، ساعت صوتی، زمان‌بندی فریم، همگام‌سازی، seek دقیق و زیرنویس در Rust** نوشته شده.
+- **خروجی واقعی Windows:** صدای **WASAPI** با ساعت نمونه‌های شنیده‌شده + تصویر **D3D11** تمام‌پنجره (با fallback خودکار WARP و دیکد سخت‌افزاری D3D11VA با بازگشت نرم‌افزاری).
+- **رابط تمام‌پنجره شبیه `mpv`:** وقتی فیلم باز می‌شه، ویدیو ۱۰۰٪ پنجره رو می‌گیره؛ سربرگ و لیست پخش دائمی حذف شدن. نوار کنترل شناور نیمه‌شفاف پایین (`bottombar`)، زیرنویس فارسی/انگلیسی با حروف‌چینی `cosmic-text` و منوها روی یه لایهٔ شفاف (`OverlayHost`) میان بدون این‌که ویدیو سیاه بشه یا کوچیک بشه! نوار بعد از ۵۰۰ میلی‌ثانیه بی‌حرکتی طی ۲۰۰ میلی‌ثانیه محو می‌شه.
+- **کاهش چشم‌گیر مصرف رم نسبت به `libmpv` (روی Windows 11، `i5-12450H`، میانهٔ صدک ۹۵ از ۳ اجرا):**
 
-| سیستم‌عامل | نوع | فایل دانلودی | توضیح ساده |
+| سناریو | `libmpv` (Private) | **`native` `0.3.0` (Private)** | کاهش |
+|---|---:|---:|---:|
+| **بیکاری (Idle)** | `116.14 MiB` | **`24.91 MiB`** | **`−78.6%`** |
+| **صوت تنها (`FLAC`)** | `117.96 MiB` | **`30.67 MiB`** | **`−74.0%`** |
+| **1080p H.264 (`low-ram`)** | `357.54 MiB` | **`265.85 MiB`** | **`−25.6%`** |
+| **1080p H.264 (`balanced`)** | `367.93 MiB` | **`302.73 MiB`** | **`−17.7%`** |
+
+- **حالت پرتابل واقعی:** کنار `vidu-desktop.exe` فایل `vidu.portable` قرار داره، پس تنظیمات (`config.toml`) همون‌جا ذخیره می‌شن و هیچ تغییری توی `%APPDATA%` یا رجیستری نمی‌ده.
+- **پشتیبانی از سرعت با حفظ زیر و بمی (WSOLA در Rust)، اکولایزر ۳بانده + حالت شب، مونو/استریو، چرخش، آینه، اسکرین‌شات PNG و زیرنویس داخلی/خارجی SRT/VTT/ASS.**
+
+---
+
+## لینک‌های دانلود پایدار قبلی ([`v0.2.1`](https://github.com/Zhivar84/vidu/releases/tag/v0.2.1))
+
+| سیستم‌عامل | نوع | فایل دانلودی | توضیح |
 |---|---|---|---|
-| **Windows (64-bit)** | **نصبی (Setup)** | [Vidu-0.2.1-Setup-x64.exe](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/Vidu-0.2.1-Setup-x64.exe) | دقیقاً مثل بقیه برنامه‌ها: بزن روش، Next بزن، نصب می‌شه (شامل `libmpv-2.dll` + میانبر دسکتاپ/منو + راست‌کلیک Open with + حذف از Settings) |
-| **Windows (64-bit)** | **پرتابل (بدون نصب)** | [Vidu-0.2.1-Portable-x64.zip](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/Vidu-0.2.1-Portable-x64.zip) | فقط `vidu-desktop.exe` + `libmpv-2.dll` توشه (هیچ فایل اضافه‌ای نیست). اکسترکت کن و بازش کن! |
+| **Windows (64-bit)** | **نصبی (Setup)** | [Vidu-0.2.1-Setup-x64.exe](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/Vidu-0.2.1-Setup-x64.exe) | نسخهٔ پایدار قبلی (`libmpv`) |
+| **Windows (64-bit)** | **پرتابل** | [Vidu-0.2.1-Portable-x64.zip](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/Vidu-0.2.1-Portable-x64.zip) | نسخهٔ پایدار قبلی (`libmpv`) |
 | **Linux (amd64)** | **نصبی (`.deb`)** | [vidu-linux-x64.deb](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-linux-x64.deb) | `sudo apt install ./vidu-linux-x64.deb` |
-| **Linux (amd64)** | **پرتابل (`tar.gz`)** | [vidu-linux-x64.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-linux-x64.tar.gz) | اکسترکت کن و `./vidu-desktop` بزن |
-| **Android** | **APK یک‌پارچه** | [vidu-android-universal.apk](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-android-universal.apk) | مستقیم روی گوشی نصب کن (`libmpv.so` برای `arm64-v8a` و `armeabi-v7a` داخلشه!) |
-| **iOS** | **بستهٔ Xcode** | [vidu-ios-staticlib.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-ios-staticlib.tar.gz) | اپل اجازهٔ نصب `.ipa` بدون امضا نمی‌ده؛ روی مک با Xcode بیلد بگیر |
+| **Linux (amd64)** | **پرتابل (`tar.gz`)** | [vidu-linux-x64.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-linux-x64.tar.gz) | اکسترکت و `./vidu-desktop` |
+| **Android** | **APK یک‌پارچه** | [vidu-android-universal.apk](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-android-universal.apk) | شامل `libmpv.so` (`arm64-v8a` / `armeabi-v7a`) |
+| **iOS** | **بستهٔ Xcode** | [vidu-ios-staticlib.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-ios-staticlib.tar.gz) | نیاز به بیلد Xcode روی macOS |
 
-*(فایل‌های برنامه‌نویسی مثل `vidu-cli.exe` و `vidu_ffi.dll` و `vidu.h` رو جدا گذاشتیم توی `vidu-sdk-windows-x64.zip` تا دیگه پوشهٔ برنامه شلوغ نباشه.)*
-
----
-
-## توی `v0.2.1` چه باگ‌هایی رفع شد؟
-
-- **حذف کامل پنجرهٔ سیاه PowerShell/CMD روی ویندوز:** قبلاً `windows_subsystem = "windows"` نبود و هر بار برنامه رو باز می‌کردی یه ترمینال هم کنارش باز می‌شد — کاملاً حذف شد!
-- **رفع باگ اصلی پخش‌نشدن تصویر ویدیوی واقعی روی ویندوز:**
-  1. پنجرهٔ اصلی `winit` فاقد استایل `WS_CLIPCHILDREN` بود و `softbuffer` سی بار در ثانیه روی پنجرهٔ ویدیوی `libmpv` رنگ تیره می‌کشید! الان `WS_CLIPCHILDREN` ست می‌شه تا تصویر سخت‌افزاری `libmpv` کامل و بدون پرش نمایش داده بشه.
-  2. هندل پنجره (`wid`) الان **قبل از `mpv_initialize()`** به `libmpv` داده می‌شه (استاندارد خود `libmpv`) با فال‌بک `vo=gpu-next,gpu,direct3d`.
-  3. کلیک، دبل‌کلیک و اسکرول ماوس از روی ویدیو مستقیم رد می‌شن به پنجرهٔ اصلی (`EnableWindow(child, FALSE)`).
-  4. دیگه `SetWindowPos` الکی ۳۰ بار در ثانیه صدا زده نمی‌شه.
-  5. خطاهای واقعی `libmpv` توی فایل `%TEMP%\vidu-mpv.log` ذخیره می‌شن تا هیچ مشکلی بی‌صدا گم نشه.
-- **نصب‌کنندهٔ واقعی ویندوز (`Setup.exe`)** و **نسخهٔ پرتابل تمیز (`Portable.zip`)**.
+*(فایل‌های آزمایشی ویندوز **`0.3.0`** شامل `Vidu-0.3.0-Portable-x64.zip`، `Vidu-0.3.0-Setup-x64.exe` و `SHA256SUMS.txt` از صفحهٔ Actions روی همین مخزن قابل دریافت‌اند؛ ابزارهای توسعه `vidu-cli.exe` / `vidu_ffi.dll` / `vidu.h` جداگانه در `vidu-sdk-windows-x64.zip` قرار می‌گیرند.)*
 
 ---
 
-## امکانات و کلیدهای میانبر
+## کلیدهای میانبر پیش‌فرض (استاندارد `mpv v0.42.0`)
 
-- پشتیبانی از ۷۸ پسوند ویدیویی/صوتی/لیست پخش (`MKV`, `MP4`, `WebM`, `AVI`, `HEVC`, `AV1`, `FLAC`, `MP3`, `Opus`, `EAC3`, `DTS`, `ASS/SRT/VTT`, `M3U/M3U8`, `HLS/RTSP`)
-- ۳ پروفایل رم با کلید `L`: **کم‌مصرف** (`16/4 MiB`)، **متعادل** (`48/16 MiB`)، **کیفیت بالا** (`128/32 MiB`) + حالت فقط-صوت (`vid=no`)
-- رابط **راست‌چین (RTL)**، اتصال خودکار زیرنویس فارسی و دوبلهٔ هم‌نام، Resume پخش، تمام‌صفحهٔ خودکار و کنترل‌های کامل `mpv` (اکولایزر، نسبت تصویر، دیکدر، رنگ، چرخش، زوم، آینه افقی، `Deinterlace`، `Deband`، `HDR Tone-map`، حلقهٔ `A–B`، تایمر خواب، فصل‌ها، اسکرین‌شات PNG و آمار زنده)
+*(از منوی **تنظیمات / کلید E** می‌تونی بین کلیدهای `mpv` و نگاشت قدیمی Vidu جابه‌جا شی.)*
 
 | کلید | کار |
 |---|---|
-| `Space` / `K` | پخش / توقف |
-| `←` / `→` (`Shift`) | عقب/جلو ۵ ثانیه (۳۰ ثانیه) |
-| `↑` / `↓` یا اسکرول | صدا |
-| `M` | بی‌صدا |
-| `O` یا کلیک روی صفحه خالی | باز کردن فایل |
-| `U` / `Ctrl+V` | باز کردن لینک استریم |
-| `E` | پنل کنترل‌های پیشرفته |
-| `I` | آمار زنده (Stats) |
-| `S` / `A` | زیرنویس / ترک صدا |
-| `P` | لیست پخش |
-| `L` | پروفایل رم |
-| `V` (`Shift+V`) | نسبت تصویر (مخفی/نمایش زیرنویس) |
-| `H` (`Shift+H`) | دیکدر سخت‌افزاری (آینه افقی) |
-| `G` / `C` / `N` | اکولایزر / HDR / Deband |
-| `B` / `T` / `D` | حلقه `A–B` / همیشه رو / Deinterlace |
-| `F` / `F11` / دبل‌کلیک | تمام‌صفحه |
-| `F12` / `Ctrl+S` | اسکرین‌شات PNG |
-| `Q` | ذخیره موقعیت و خروج |
+| `Space` / `p` / `k` | پخش / مکث |
+| `←` / `→` | پرش ۵ ثانیه |
+| `Shift+←` / `Shift+→` | پرش دقیق ۱ ثانیه |
+| `↑` / `↓` | پرش ۶۰ ثانیه |
+| `9` / `0` (یا `/` / `*` یا اسکرول) | کم/زیاد کردن صدا |
+| `m` | بی‌صدا |
+| `j` / `v` | تغییر زیرنویس / مخفی‌کردن زیرنویس |
+| `#` | تغییر ترک صدا |
+| `f` / `F11` / دبل‌کلیک | تمام‌صفحه |
+| `[` / `]` | سرعت پخش (با حفظ زیر و بمی صدا) |
+| `.` / `,` | گام فریم جلو / عقب |
+| `z` / `x` | تأخیر زیرنویس −0.1s / +0.1s |
+| `s` / `F12` / `Ctrl+S` | اسکرین‌شات PNG |
+| `i` | آمار زنده (موتور، صف حافظه، فریم‌ها، نمونهٔ صدا) |
+| `e` | منوی کنترل‌های پخش |
+| `o` / `u` / `Ctrl+V` | باز کردن فایل / لینک استریم |
+| `Ctrl+P` / `l` | لیست پخش شناور |
+| `q` / `Q` | خروج / ذخیرهٔ موقعیت و خروج |
 
 ---
 
-## لایسنس
+## ساخت محلی و لایسنس
 
-کد منبع **Vidu**: **LGPL-2.1-or-later** ([LICENSE](LICENSE)). جزئیات باینری‌های `libmpv`: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+```sh
+# آزمون و ساخت مستقل ویندوز (بدون libmpv)
+cargo test -p vidu-core --locked --no-default-features --features native
+cargo tree -p vidu-desktop --locked --no-default-features --features native -e features
+cargo build -p vidu-desktop --release --locked --no-default-features --features native
+powershell -ExecutionPolicy Bypass -File scripts/package-windows-native.ps1 -Version 0.3.0
+```
+
+کد منبع **Vidu**: **LGPL-2.1-or-later** ([LICENSE](LICENSE)). جزئیات مجوز و SHA-256 کتابخانه‌های **FFmpeg 8.1.4 LGPL-3.0+**: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

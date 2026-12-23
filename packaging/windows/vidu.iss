@@ -1,5 +1,7 @@
+#ifndef AppVersion
+  #define AppVersion "0.3.0"
+#endif
 #define AppName "Vidu"
-#define AppVersion "0.2.1"
 #define AppPublisher "Vidu Contributors"
 #define AppURL "https://github.com/Zhivar84/vidu"
 #define AppExeName "vidu-desktop.exe"
@@ -28,11 +30,20 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "assoc"; Description: "Register Vidu for common video & audio files (Open With)"; GroupDescription: "File Associations:"
 
+[InstallDelete]
+; Clean up legacy v0.2.x libmpv-2.dll on upgrade so native v0.3.0 never loads old binaries.
+Type: files; Name: "{app}\libmpv-2.dll"
+Type: files; Name: "{app}\vidu.portable"
+
 [Files]
-Source: "..\..\dist\vidu-portable\vidu-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\dist\vidu-portable\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\dist\vidu-portable\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\dist\vidu-portable\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\vidu-native-stage\vidu-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\vidu-native-stage\avutil-60.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\vidu-native-stage\swresample-6.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\vidu-native-stage\swscale-9.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\vidu-native-stage\avcodec-62.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\vidu-native-stage\avformat-62.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\vidu-native-stage\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\vidu-native-stage\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
