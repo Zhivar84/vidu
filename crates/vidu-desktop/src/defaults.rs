@@ -215,6 +215,18 @@ mod win {
         }
         let removed = match answer {
             IDNO if portable => {
+                // Treat a casual "No" as declining registration unless removal is confirmed.
+                let confirm = unsafe {
+                    MessageBoxW(
+                        owner,
+                        wide("ثبت Vidu Portable از فهرست برنامه‌های ویندوز پاک شود؟").as_ptr(),
+                        wide("Vidu Portable").as_ptr(),
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_RIGHT | MB_RTLREADING,
+                    )
+                };
+                if confirm != IDYES {
+                    return Ok(Outcome::Cancelled);
+                }
                 remove_portable(HKEY_CURRENT_USER)?;
                 true
             }
