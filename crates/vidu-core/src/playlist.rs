@@ -1,5 +1,6 @@
-use crate::media::{classify_source, display_title, MediaKind};
+use crate::media::{classify_source, display_title, MediaKind, STREAM_SCHEMES};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RepeatMode {
@@ -188,4 +189,76 @@ impl Playlist {
         self.current = Some(prev);
         self.items.get(prev)
     }
+
+    /// Appends a parsed entry with an explicit display title (used by M3U/M3U8 loader).
+    pub fn push_with_title(&mut self, source: impl Into<String>, title: Option<String>) -> usize {
+        if self.items.len() >= self.max_items {
+            self.items.remove(0);
+            if let Some(idx) = self.current {
+                self.current = idx.checked_sub(1);
+            }
+        }
+        let mut item = PlaylistItem::new(self.next_id, source);
+        if let Some(t) = title {
+            let trimmed = t.trim();
+            if !trimmed.is_empty() {
+                item.title = trimmed.to_string();
+            }
+        }
+        self.next_id = self.next_id.wrapping_add(1);
+        self.items.push(item);
+        let idx = self.items.len() - 1;
+        if self.current.is_none() {
+            self.current = Some(idx);
+        }
+        idx
+    }
+}
+
+/// Parses an M3U / M3U8 playlist string into `(source, optional_title)` pairs.
+/// Relative local file entries are resolved against `base_dir` when provided.
+pub fn parse_m3u_content(content: &str, base_dir: Option<&Path>) -> Vec<(String, Option<String>)> {
+    let mut entries = Vec::new();
+    let mut pending_title: Option<String> = None;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(meta) = line.strip_prefix("#EXTINF:") {
+            pending_title = meta
+                .split_once(',')
+                .map(|(_, title)| title.trim().to_string())
+                .filter(|t| !t.is_empty());
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+
+        let lower = line.to_ascii_lowercase();
+        let is_url = STREAM_SCHEMES.iter().any(|s| lower.starts_with(s));
+        let resolved = if is_url {
+            line.to_string()
+        } else {
+            let p = Path::new(line);
+            if p.is_absolute() {
+                line.to_string()
+            } else if let Some(dir) = base_dir {
+                dir.join(p).to_string_lossy().into_owned()
+            } else {
+                line.to_string()
+            }
+        };
+        entries.push((resolved, pending_title.take()));
+    }
+
+    entries
+}
+
+/// Loads and parses a local `.m3u` / `.m3u8` playlist file.
+pub fn load_m3u_file(path: &Path) -> std::io::Result<Vec<(String, Option<String>)>> {
+    let content = std::fs::read_to_string(path)?;
+    Ok(parse_m3u_content(&content, path.parent()))
 }

@@ -1,7 +1,7 @@
 //! Interactive UI state, layout, hit-testing, and rendering for Vidu Desktop.
 
 use crate::canvas::{Canvas, Rect};
-use crate::platform::{open_media_dialog, VideoHost};
+use crate::platform::{open_media_dialog, read_clipboard_text, VideoHost};
 use crate::text::TextRenderer;
 use crate::theme::*;
 use std::num::NonZeroU32;
@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use vidu_core::{
-    format_timestamp, MemoryProfile, PlaybackStatus, TrackKind, ViduConfig, ViduPlayer,
+    format_timestamp, MemoryProfile, PlaybackStatus, RepeatMode, TrackKind, ViduConfig, ViduPlayer,
 };
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,15 +20,19 @@ enum ActivePopup {
     None,
     AudioTracks,
     SubTracks,
+    UrlInput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HitTarget {
     None,
     OpenBtn,
+    UrlBtn,
     ProfilePill,
     AudioOnlyPill,
     PlaylistToggle,
+    PlaylistClear,
+    PlaylistRemove(usize),
     SeekBar,
     PrevBtn,
     PlayPauseBtn,
@@ -43,6 +47,9 @@ enum HitTarget {
     RepeatBtn,
     PlaylistItem(usize),
     PopupItem(Option<i64>),
+    UrlSubmit,
+    UrlCancel,
+    UrlPaste,
 }
 
 #[derive(Default)]
@@ -52,9 +59,11 @@ struct Layout {
     stage: Rect,
     drawer: Rect,
     open_btn: Rect,
+    url_btn: Rect,
     profile_pill: Rect,
     audio_only_pill: Rect,
     playlist_btn: Rect,
+    playlist_clear_btn: Rect,
     seekbar: Rect,
     prev_btn: Rect,
     play_btn: Rect,
@@ -69,7 +78,12 @@ struct Layout {
     repeat_btn: Rect,
     popup_rect: Rect,
     popup_items: Vec<(Rect, Option<i64>, String, bool)>,
-    drawer_items: Vec<(Rect, usize)>,
+    drawer_items: Vec<(Rect, Rect, usize)>,
+    url_modal: Rect,
+    url_submit_btn: Rect,
+    url_cancel_btn: Rect,
+    url_paste_btn: Rect,
+    hud_visible: bool,
 }
 
 pub struct ViduApp {
@@ -81,11 +95,15 @@ pub struct ViduApp {
     layout: Layout,
     cursor: (f32, f32),
     hover: HitTarget,
+    modifiers: ModifiersState,
     dragging_seek: bool,
     dragging_vol: bool,
     show_drawer: bool,
     popup: ActivePopup,
+    url_buffer: String,
     fullscreen: bool,
+    last_interaction: Instant,
+    last_stage_click: Option<Instant>,
     started_at: Instant,
     toast: Option<(String, Instant)>,
     pub wants_exit: bool,
@@ -101,7 +119,7 @@ impl ViduApp {
         let config = ViduConfig::load_or_default(None);
         let mut player = ViduPlayer::new(config, force_mock);
 
-        // Attach native child HWND only when the real libmpv engine is available.
+        // Attach native child window handle when the real libmpv engine is available.
         let video_host = if player.is_real_engine() {
             let host = VideoHost::create(&window);
             if let Some(ref h) = host {
@@ -121,7 +139,8 @@ impl ViduApp {
         let toast_msg = if player.is_real_engine() {
             "libmpv فعال است — آماده پخش همه فرمت‌ها".to_string()
         } else {
-            "حالت پیش‌نمایش فعال است (برای پخش واقعی، libmpv-2.dll را کنار فایل اجرایی قرار دهید)".to_string()
+            "حالت پیش‌نمایش فعال است (برای پخش واقعی، libmpv-2.dll را کنار فایل اجرایی قرار دهید)"
+                .to_string()
         };
 
         Self {
@@ -133,11 +152,15 @@ impl ViduApp {
             layout: Layout::default(),
             cursor: (-1.0, -1.0),
             hover: HitTarget::None,
+            modifiers: ModifiersState::empty(),
             dragging_seek: false,
             dragging_vol: false,
             show_drawer: true,
             popup: ActivePopup::None,
+            url_buffer: String::new(),
             fullscreen: false,
+            last_interaction: Instant::now(),
+            last_stage_click: None,
             started_at: Instant::now(),
             toast: Some((toast_msg, Instant::now() + Duration::from_secs(7))),
             wants_exit: false,
@@ -157,32 +180,64 @@ impl ViduApp {
         self.toast = Some((msg.into(), Instant::now() + Duration::from_secs(3)));
     }
 
-    pub fn open_file_path(&mut self, path: PathBuf) {
-        let s = path.to_string_lossy().into_owned();
-        match self.player.enqueue(s.clone(), true) {
+    pub fn open_source(&mut self, source: String) {
+        let trimmed = source.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        match self.player.enqueue(trimmed.clone(), true) {
             Ok(idx) => {
                 if self.player.snapshot.status != PlaybackStatus::Playing {
                     let _ = self.player.play_index(idx);
                 }
-                self.show_toast(format!("بارگذاری: {}", vidu_core::display_title(&s)));
+                if let Some(pos) = self.player.resume_position_for(&trimmed) {
+                    let _ = self.player.seek_absolute(pos);
+                    self.show_toast(format!(
+                        "ادامه پخش از {}: {}",
+                        format_timestamp(pos),
+                        vidu_core::display_title(&trimmed)
+                    ));
+                } else {
+                    self.show_toast(format!("بارگذاری: {}", vidu_core::display_title(&trimmed)));
+                }
             }
             Err(e) => self.show_toast(format!("خطا: {e}")),
         }
     }
 
+    pub fn open_file_path(&mut self, path: PathBuf) {
+        self.open_source(path.to_string_lossy().into_owned());
+    }
+
+    fn hud_should_be_visible(&self) -> bool {
+        if !self.fullscreen || self.popup != ActivePopup::None || self.dragging_seek {
+            return true;
+        }
+        if self.player.snapshot.status != PlaybackStatus::Playing {
+            return true;
+        }
+        self.last_interaction.elapsed() < Duration::from_secs(3)
+    }
+
     pub fn handle_window_event(&mut self, event: WindowEvent) -> bool {
         match event {
             WindowEvent::CloseRequested => {
-                let _ = self.player.config.save(None);
+                let _ = self.player.save_state();
                 self.wants_exit = true;
                 false
             }
             WindowEvent::Resized(_) => true,
+            WindowEvent::ModifiersChanged(mods) => {
+                self.modifiers = mods.state();
+                false
+            }
             WindowEvent::DroppedFile(path) => {
+                self.last_interaction = Instant::now();
                 self.open_file_path(path);
                 true
             }
             WindowEvent::CursorMoved { position, .. } => {
+                self.last_interaction = Instant::now();
                 self.cursor = (position.x as f32, position.y as f32);
                 if self.dragging_seek {
                     self.scrub_seek(self.cursor.0);
@@ -196,7 +251,12 @@ impl ViduApp {
                 self.hover = HitTarget::None;
                 true
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.last_interaction = Instant::now();
                 match state {
                     ElementState::Pressed => {
                         let target = self.hit_test(self.cursor.0, self.cursor.1);
@@ -210,17 +270,21 @@ impl ViduApp {
                 true
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                self.last_interaction = Instant::now();
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => (p.y / 24.0) as f32,
                 };
                 if lines.abs() > 0.01 {
-                    let _ = self.player.set_volume(self.player.snapshot.volume + lines as f64 * 5.0);
+                    let _ = self
+                        .player
+                        .set_volume(self.player.snapshot.volume + lines as f64 * 5.0);
                 }
                 true
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.handle_key(&event.logical_key);
+                self.last_interaction = Instant::now();
+                self.handle_key(&event.logical_key, event.text.as_deref());
                 true
             }
             WindowEvent::RedrawRequested => {
@@ -231,16 +295,57 @@ impl ViduApp {
         }
     }
 
-    fn handle_key(&mut self, key: &Key) {
+    fn handle_key(&mut self, key: &Key, text: Option<&str>) {
+        // Dedicated modal keyboard handling when entering a stream URL.
+        if self.popup == ActivePopup::UrlInput {
+            match key {
+                Key::Named(NamedKey::Escape) => {
+                    self.popup = ActivePopup::None;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let url = self.url_buffer.trim().to_string();
+                    self.url_buffer.clear();
+                    self.popup = ActivePopup::None;
+                    if !url.is_empty() {
+                        self.open_source(url);
+                    }
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    self.url_buffer.pop();
+                }
+                Key::Character(c)
+                    if self.modifiers.control_key() && c.eq_ignore_ascii_case("v") =>
+                {
+                    if let Some(clip) = read_clipboard_text() {
+                        self.url_buffer.push_str(clip.trim());
+                    }
+                }
+                _ => {
+                    if let Some(t) = text {
+                        for ch in t.chars() {
+                            if !ch.is_control() && self.url_buffer.len() < 1024 {
+                                self.url_buffer.push(ch);
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        let ctrl = self.modifiers.control_key();
+        let shift = self.modifiers.shift_key();
+        let seek_step = if shift { 30.0 } else { 5.0 };
+
         match key {
             Key::Named(NamedKey::Space) => {
                 let _ = self.player.toggle_pause();
             }
             Key::Named(NamedKey::ArrowRight) => {
-                let _ = self.player.seek_relative(5.0);
+                let _ = self.player.seek_relative(seek_step);
             }
             Key::Named(NamedKey::ArrowLeft) => {
-                let _ = self.player.seek_relative(-5.0);
+                let _ = self.player.seek_relative(-seek_step);
             }
             Key::Named(NamedKey::ArrowUp) => {
                 let _ = self.player.set_volume(self.player.snapshot.volume + 5.0);
@@ -257,6 +362,18 @@ impl ViduApp {
             }
             Key::Named(NamedKey::F11) => self.toggle_fullscreen(),
             Key::Character(c) => match c.to_ascii_lowercase().as_str() {
+                "v" if ctrl => {
+                    if let Some(clip) = read_clipboard_text() {
+                        let trimmed = clip.trim().to_string();
+                        if !trimmed.is_empty() {
+                            self.open_source(trimmed);
+                        }
+                    }
+                }
+                "u" => {
+                    self.url_buffer.clear();
+                    self.popup = ActivePopup::UrlInput;
+                }
                 "k" => {
                     let _ = self.player.toggle_pause();
                 }
@@ -271,8 +388,7 @@ impl ViduApp {
                     }
                 }
                 "s" => {
-                    let res = self.player.cycle_subtitle_track();
-                    if let Ok(id) = res {
+                    if let Ok(id) = self.player.cycle_subtitle_track() {
                         self.show_toast(match id {
                             Some(i) => format!("زیرنویس: ترک #{i}"),
                             None => "زیرنویس: خاموش".into(),
@@ -316,10 +432,27 @@ impl ViduApp {
         } else {
             self.window.set_fullscreen(None);
         }
+        self.last_interaction = Instant::now();
     }
 
     fn handle_click(&mut self, target: HitTarget) {
         match target {
+            HitTarget::UrlSubmit => {
+                let url = self.url_buffer.trim().to_string();
+                self.url_buffer.clear();
+                self.popup = ActivePopup::None;
+                if !url.is_empty() {
+                    self.open_source(url);
+                }
+            }
+            HitTarget::UrlCancel => {
+                self.popup = ActivePopup::None;
+            }
+            HitTarget::UrlPaste => {
+                if let Some(clip) = read_clipboard_text() {
+                    self.url_buffer = clip.trim().to_string();
+                }
+            }
             HitTarget::PopupItem(id) => {
                 match self.popup {
                     ActivePopup::AudioTracks => {
@@ -328,7 +461,7 @@ impl ViduApp {
                     ActivePopup::SubTracks => {
                         let _ = self.player.select_subtitle_track(id);
                     }
-                    ActivePopup::None => {}
+                    _ => {}
                 }
                 self.popup = ActivePopup::None;
             }
@@ -337,6 +470,14 @@ impl ViduApp {
                 if let Some(path) = open_media_dialog() {
                     self.open_file_path(path);
                 }
+            }
+            HitTarget::UrlBtn => {
+                self.url_buffer.clear();
+                self.popup = if self.popup == ActivePopup::UrlInput {
+                    ActivePopup::None
+                } else {
+                    ActivePopup::UrlInput
+                };
             }
             HitTarget::ProfilePill => {
                 if let Ok(p) = self.player.cycle_profile() {
@@ -351,13 +492,20 @@ impl ViduApp {
                 let next = !self.player.snapshot.audio_only;
                 let _ = self.player.set_audio_only(next);
                 self.show_toast(if next {
-                    "حالت فقط-صوت فعال شد (کاهش حداکثری رم و GPU)"
+                    "حالت فقط-صوت فعال شد (آزادسازی خروجی ویدیو و GPU)"
                 } else {
                     "حالت ویدیو + صوت فعال شد"
                 });
             }
             HitTarget::PlaylistToggle => {
                 self.show_drawer = !self.show_drawer;
+            }
+            HitTarget::PlaylistClear => {
+                self.player.clear_playlist();
+                self.show_toast("لیست پخش پاک شد");
+            }
+            HitTarget::PlaylistRemove(idx) => {
+                self.player.remove_playlist_item(idx);
             }
             HitTarget::SeekBar => {
                 self.dragging_seek = true;
@@ -410,9 +558,20 @@ impl ViduApp {
                 let _ = self.player.play_index(idx);
             }
             HitTarget::None => {
-                self.popup = ActivePopup::None;
-                // Click on empty stage toggles pause if media is loaded
+                if self.popup != ActivePopup::None {
+                    self.popup = ActivePopup::None;
+                    return;
+                }
                 if self.layout.stage.contains(self.cursor.0, self.cursor.1) {
+                    let now = Instant::now();
+                    if let Some(prev) = self.last_stage_click {
+                        if now.duration_since(prev) <= Duration::from_millis(320) {
+                            self.last_stage_click = None;
+                            self.toggle_fullscreen();
+                            return;
+                        }
+                    }
+                    self.last_stage_click = Some(now);
                     if self.player.snapshot.source.is_some() {
                         let _ = self.player.toggle_pause();
                     }
@@ -439,74 +598,127 @@ impl ViduApp {
     }
 
     fn compute_layout(&mut self, w: f32, h: f32) {
-        let drawer_w = if self.show_drawer && w >= 760.0 {
+        let hud_visible = self.hud_should_be_visible();
+        self.layout.hud_visible = hud_visible;
+
+        let drawer_w = if hud_visible && self.show_drawer && w >= 760.0 {
             DRAWER_WIDTH
         } else {
             0.0
         };
-        let header_h = HEADER_HEIGHT;
-        let ctrl_h = CONTROLS_HEIGHT;
+        let header_h = if hud_visible { HEADER_HEIGHT } else { 0.0 };
+        let ctrl_h = if hud_visible { CONTROLS_HEIGHT } else { 0.0 };
 
         self.layout.header = Rect::new(0.0, 0.0, w, header_h);
         self.layout.controls = Rect::new(0.0, h - ctrl_h, w, ctrl_h);
-        self.layout.drawer = Rect::new(w - drawer_w, header_h, drawer_w, (h - header_h - ctrl_h).max(0.0));
-        self.layout.stage = Rect::new(0.0, header_h, (w - drawer_w).max(0.0), (h - header_h - ctrl_h).max(0.0));
+        self.layout.drawer = Rect::new(
+            w - drawer_w,
+            header_h,
+            drawer_w,
+            (h - header_h - ctrl_h).max(0.0),
+        );
+        self.layout.stage = Rect::new(
+            0.0,
+            header_h,
+            (w - drawer_w).max(0.0),
+            (h - header_h - ctrl_h).max(0.0),
+        );
 
         // Header right-side action pills
-        let py = 10.0;
-        let ph = 32.0;
-        self.layout.playlist_btn = Rect::new(w - 48.0, py, 34.0, ph);
-        self.layout.open_btn = Rect::new(w - 146.0, py, 90.0, ph);
-        self.layout.audio_only_pill = Rect::new(w - 252.0, py, 98.0, ph);
-        self.layout.profile_pill = Rect::new(w - 384.0, py, 124.0, ph);
+        if hud_visible {
+            let py = 10.0;
+            let ph = 32.0;
+            self.layout.playlist_btn = Rect::new(w - 48.0, py, 34.0, ph);
+            self.layout.open_btn = Rect::new(w - 142.0, py, 86.0, ph);
+            self.layout.url_btn = Rect::new(w - 208.0, py, 58.0, ph);
+            self.layout.audio_only_pill = Rect::new(w - 310.0, py, 94.0, ph);
+            self.layout.profile_pill = Rect::new(w - 442.0, py, 124.0, ph);
 
-        // Seekbar spans bottom dock with comfortable padding
-        let pad = 24.0;
-        self.layout.seekbar = Rect::new(pad, self.layout.controls.y + 12.0, (w - pad * 2.0).max(10.0), 18.0);
+            // Seekbar
+            let pad = 24.0;
+            self.layout.seekbar =
+                Rect::new(pad, self.layout.controls.y + 12.0, (w - pad * 2.0).max(10.0), 18.0);
 
-        // Main transport cluster centered
-        let cy = self.layout.controls.y + 66.0;
-        let cx = w * 0.5;
-        self.layout.play_btn = Rect::new(cx - 24.0, cy - 24.0, 48.0, 48.0);
-        self.layout.prev_btn = Rect::new(cx - 72.0, cy - 18.0, 36.0, 36.0);
-        self.layout.next_btn = Rect::new(cx + 36.0, cy - 18.0, 36.0, 36.0);
-        self.layout.stop_btn = Rect::new(cx - 116.0, cy - 18.0, 36.0, 36.0);
-        self.layout.repeat_btn = Rect::new(cx + 80.0, cy - 18.0, 42.0, 36.0);
+            // Transport center
+            let cy = self.layout.controls.y + 66.0;
+            let cx = w * 0.5;
+            self.layout.play_btn = Rect::new(cx - 24.0, cy - 24.0, 48.0, 48.0);
+            self.layout.prev_btn = Rect::new(cx - 72.0, cy - 18.0, 36.0, 36.0);
+            self.layout.next_btn = Rect::new(cx + 36.0, cy - 18.0, 36.0, 36.0);
+            self.layout.stop_btn = Rect::new(cx - 116.0, cy - 18.0, 36.0, 36.0);
+            self.layout.repeat_btn = Rect::new(cx + 80.0, cy - 18.0, 42.0, 36.0);
 
-        // Left side: mute + volume slider
-        self.layout.mute_btn = Rect::new(20.0, cy - 16.0, 32.0, 32.0);
-        self.layout.volbar = Rect::new(58.0, cy - 10.0, 92.0, 20.0);
+            // Volume left
+            self.layout.mute_btn = Rect::new(20.0, cy - 16.0, 32.0, 32.0);
+            self.layout.volbar = Rect::new(58.0, cy - 10.0, 92.0, 20.0);
 
-        // Right side: speed, audio track, subtitle track, fullscreen
-        self.layout.fs_btn = Rect::new(w - 52.0, cy - 17.0, 34.0, 34.0);
-        self.layout.sub_btn = Rect::new(w - 98.0, cy - 17.0, 40.0, 34.0);
-        self.layout.audio_btn = Rect::new(w - 150.0, cy - 17.0, 46.0, 34.0);
-        self.layout.speed_btn = Rect::new(w - 208.0, cy - 17.0, 52.0, 34.0);
+            // Right utility cluster
+            self.layout.fs_btn = Rect::new(w - 52.0, cy - 17.0, 34.0, 34.0);
+            self.layout.sub_btn = Rect::new(w - 98.0, cy - 17.0, 40.0, 34.0);
+            self.layout.audio_btn = Rect::new(w - 150.0, cy - 17.0, 46.0, 34.0);
+            self.layout.speed_btn = Rect::new(w - 208.0, cy - 17.0, 52.0, 34.0);
+        } else {
+            self.layout.playlist_btn = Rect::default();
+            self.layout.open_btn = Rect::default();
+            self.layout.url_btn = Rect::default();
+            self.layout.audio_only_pill = Rect::default();
+            self.layout.profile_pill = Rect::default();
+            self.layout.seekbar = Rect::default();
+            self.layout.play_btn = Rect::default();
+            self.layout.prev_btn = Rect::default();
+            self.layout.next_btn = Rect::default();
+            self.layout.stop_btn = Rect::default();
+            self.layout.repeat_btn = Rect::default();
+            self.layout.mute_btn = Rect::default();
+            self.layout.volbar = Rect::default();
+            self.layout.fs_btn = Rect::default();
+            self.layout.sub_btn = Rect::default();
+            self.layout.audio_btn = Rect::default();
+            self.layout.speed_btn = Rect::default();
+        }
 
-        // Drawer rows
+        // Drawer rows + clear button
         self.layout.drawer_items.clear();
+        self.layout.playlist_clear_btn = Rect::default();
         if drawer_w > 0.0 {
+            self.layout.playlist_clear_btn =
+                Rect::new(self.layout.drawer.right() - 74.0, self.layout.drawer.y + 8.0, 62.0, 26.0);
             let mut iy = self.layout.drawer.y + 48.0;
             for idx in 0..self.player.playlist.len() {
                 if iy + 48.0 > self.layout.drawer.bottom() - 8.0 {
                     break;
                 }
-                self.layout.drawer_items.push((
-                    Rect::new(self.layout.drawer.x + 10.0, iy, drawer_w - 20.0, 44.0),
-                    idx,
-                ));
+                let row = Rect::new(self.layout.drawer.x + 10.0, iy, drawer_w - 20.0, 44.0);
+                let rm = Rect::new(row.right() - 30.0, row.center_y() - 12.0, 24.0, 24.0);
+                self.layout.drawer_items.push((row, rm, idx));
                 iy += 48.0;
             }
         }
 
-        // Track popup menu
+        // Popups / URL input modal
         self.layout.popup_items.clear();
-        self.layout.popup_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
-        if self.popup != ActivePopup::None {
+        self.layout.popup_rect = Rect::default();
+        self.layout.url_modal = Rect::default();
+        self.layout.url_submit_btn = Rect::default();
+        self.layout.url_cancel_btn = Rect::default();
+        self.layout.url_paste_btn = Rect::default();
+
+        if self.popup == ActivePopup::UrlInput {
+            let mw = (w - 64.0).clamp(320.0, 560.0);
+            let mh = 166.0;
+            let mx = (w - mw) * 0.5;
+            let my = (h - mh) * 0.5;
+            self.layout.url_modal = Rect::new(mx, my, mw, mh);
+            self.layout.url_cancel_btn = Rect::new(mx + 18.0, my + mh - 48.0, 86.0, 32.0);
+            self.layout.url_paste_btn = Rect::new(mx + 112.0, my + mh - 48.0, 96.0, 32.0);
+            self.layout.url_submit_btn = Rect::new(mx + mw - 116.0, my + mh - 48.0, 98.0, 32.0);
+        } else if matches!(self.popup, ActivePopup::AudioTracks | ActivePopup::SubTracks)
+            && hud_visible
+        {
             let (kind, anchor_right) = match self.popup {
                 ActivePopup::AudioTracks => (TrackKind::Audio, self.layout.audio_btn.right()),
                 ActivePopup::SubTracks => (TrackKind::Subtitle, self.layout.sub_btn.right()),
-                ActivePopup::None => return,
+                _ => return,
             };
             let mut entries: Vec<(Option<i64>, String, bool)> = Vec::new();
             entries.push((
@@ -527,10 +739,10 @@ impl ViduApp {
                     entries.push((Some(t.id), t.display_label(), t.selected));
                 }
             }
-            let pw = 248.0;
+            let pw = 256.0;
             let ph = 16.0 + entries.len() as f32 * 34.0;
             let px = (anchor_right - pw).clamp(12.0, (w - pw - 12.0).max(12.0));
-            let py = (self.layout.controls.y - ph - 10.0).max(HEADER_HEIGHT + 8.0);
+            let py = (self.layout.controls.y - ph - 10.0).max(header_h + 8.0);
             self.layout.popup_rect = Rect::new(px, py, pw, ph);
             let mut ry = py + 8.0;
             for (id, label, selected) in entries {
@@ -543,7 +755,21 @@ impl ViduApp {
     }
 
     fn hit_test(&self, px: f32, py: f32) -> HitTarget {
-        if self.popup != ActivePopup::None && self.layout.popup_rect.contains(px, py) {
+        if self.popup == ActivePopup::UrlInput {
+            if self.layout.url_submit_btn.contains(px, py) {
+                return HitTarget::UrlSubmit;
+            }
+            if self.layout.url_cancel_btn.contains(px, py) {
+                return HitTarget::UrlCancel;
+            }
+            if self.layout.url_paste_btn.contains(px, py) {
+                return HitTarget::UrlPaste;
+            }
+            return HitTarget::None;
+        }
+        if matches!(self.popup, ActivePopup::AudioTracks | ActivePopup::SubTracks)
+            && self.layout.popup_rect.contains(px, py)
+        {
             for (r, id, _, _) in &self.layout.popup_items {
                 if r.contains(px, py) {
                     return HitTarget::PopupItem(*id);
@@ -551,57 +777,68 @@ impl ViduApp {
             }
             return HitTarget::None;
         }
-        if self.layout.open_btn.contains(px, py) {
-            return HitTarget::OpenBtn;
-        }
-        if self.layout.profile_pill.contains(px, py) {
-            return HitTarget::ProfilePill;
-        }
-        if self.layout.audio_only_pill.contains(px, py) {
-            return HitTarget::AudioOnlyPill;
-        }
-        if self.layout.playlist_btn.contains(px, py) {
-            return HitTarget::PlaylistToggle;
-        }
-        if self.layout.seekbar.contains(px, py) {
-            return HitTarget::SeekBar;
-        }
-        if self.layout.play_btn.contains(px, py) {
-            return HitTarget::PlayPauseBtn;
-        }
-        if self.layout.prev_btn.contains(px, py) {
-            return HitTarget::PrevBtn;
-        }
-        if self.layout.next_btn.contains(px, py) {
-            return HitTarget::NextBtn;
-        }
-        if self.layout.stop_btn.contains(px, py) {
-            return HitTarget::StopBtn;
-        }
-        if self.layout.repeat_btn.contains(px, py) {
-            return HitTarget::RepeatBtn;
-        }
-        if self.layout.mute_btn.contains(px, py) {
-            return HitTarget::MuteBtn;
-        }
-        if self.layout.volbar.contains(px, py) {
-            return HitTarget::VolBar;
-        }
-        if self.layout.speed_btn.contains(px, py) {
-            return HitTarget::SpeedBtn;
-        }
-        if self.layout.audio_btn.contains(px, py) {
-            return HitTarget::AudioTrackBtn;
-        }
-        if self.layout.sub_btn.contains(px, py) {
-            return HitTarget::SubTrackBtn;
-        }
-        if self.layout.fs_btn.contains(px, py) {
-            return HitTarget::FullscreenBtn;
-        }
-        for (r, idx) in &self.layout.drawer_items {
-            if r.contains(px, py) {
-                return HitTarget::PlaylistItem(*idx);
+        if self.layout.hud_visible {
+            if self.layout.open_btn.contains(px, py) {
+                return HitTarget::OpenBtn;
+            }
+            if self.layout.url_btn.contains(px, py) {
+                return HitTarget::UrlBtn;
+            }
+            if self.layout.profile_pill.contains(px, py) {
+                return HitTarget::ProfilePill;
+            }
+            if self.layout.audio_only_pill.contains(px, py) {
+                return HitTarget::AudioOnlyPill;
+            }
+            if self.layout.playlist_btn.contains(px, py) {
+                return HitTarget::PlaylistToggle;
+            }
+            if !self.player.playlist.is_empty() && self.layout.playlist_clear_btn.contains(px, py) {
+                return HitTarget::PlaylistClear;
+            }
+            if self.layout.seekbar.contains(px, py) {
+                return HitTarget::SeekBar;
+            }
+            if self.layout.play_btn.contains(px, py) {
+                return HitTarget::PlayPauseBtn;
+            }
+            if self.layout.prev_btn.contains(px, py) {
+                return HitTarget::PrevBtn;
+            }
+            if self.layout.next_btn.contains(px, py) {
+                return HitTarget::NextBtn;
+            }
+            if self.layout.stop_btn.contains(px, py) {
+                return HitTarget::StopBtn;
+            }
+            if self.layout.repeat_btn.contains(px, py) {
+                return HitTarget::RepeatBtn;
+            }
+            if self.layout.mute_btn.contains(px, py) {
+                return HitTarget::MuteBtn;
+            }
+            if self.layout.volbar.contains(px, py) {
+                return HitTarget::VolBar;
+            }
+            if self.layout.speed_btn.contains(px, py) {
+                return HitTarget::SpeedBtn;
+            }
+            if self.layout.audio_btn.contains(px, py) {
+                return HitTarget::AudioTrackBtn;
+            }
+            if self.layout.sub_btn.contains(px, py) {
+                return HitTarget::SubTrackBtn;
+            }
+            if self.layout.fs_btn.contains(px, py) {
+                return HitTarget::FullscreenBtn;
+            }
+            for (row, rm, idx) in &self.layout.drawer_items {
+                if rm.contains(px, py) {
+                    return HitTarget::PlaylistRemove(*idx);
+                }
+                if row.contains(px, py) {
+                    return HitTarget::PlaylistItem(*idx);
+                }
             }
         }
         HitTarget::None
@@ -616,7 +853,6 @@ impl ViduApp {
         let h = size.height as f32;
         self.compute_layout(w, h);
 
-        // Keep native libmpv child window cleanly positioned inside the stage viewport.
         let show_native_video = self.player.is_real_engine()
             && self.player.snapshot.source.is_some()
             && !self.player.snapshot.audio_only
@@ -653,35 +889,38 @@ impl ViduApp {
             &mut self.text,
             &mut canvas,
         );
-        draw_header(
-            &self.player,
-            &self.layout,
-            self.hover,
-            self.show_drawer,
-            &mut self.text,
-            &mut canvas,
-        );
-        draw_drawer(
-            &self.player,
-            &self.layout,
-            self.hover,
-            &mut self.text,
-            &mut canvas,
-        );
-        draw_controls(
-            &self.player,
-            &self.layout,
-            self.hover,
-            self.cursor,
-            self.dragging_seek,
-            self.popup,
-            &mut self.text,
-            &mut canvas,
-        );
+        if self.layout.hud_visible {
+            draw_header(
+                &self.player,
+                &self.layout,
+                self.hover,
+                self.show_drawer,
+                &mut self.text,
+                &mut canvas,
+            );
+            draw_drawer(
+                &self.player,
+                &self.layout,
+                self.hover,
+                &mut self.text,
+                &mut canvas,
+            );
+            draw_controls(
+                &self.player,
+                &self.layout,
+                self.hover,
+                self.cursor,
+                self.dragging_seek,
+                self.popup,
+                &mut self.text,
+                &mut canvas,
+            );
+        }
         draw_popup(
             &self.layout,
             self.popup,
             self.hover,
+            &self.url_buffer,
             &mut self.text,
             &mut canvas,
         );
@@ -706,7 +945,6 @@ fn draw_stage(
     let snap = &player.snapshot;
 
     if snap.source.is_none() {
-        // Hero welcome stage
         canvas.fill_radial_glow(cx, cy - 28.0, 210.0, ACCENT_BLUE, 0.16);
         canvas.fill_radial_glow(cx + 42.0, cy - 42.0, 140.0, ACCENT_CYAN, 0.12);
 
@@ -726,17 +964,17 @@ fn draw_stage(
         );
         text.draw_text(
             canvas,
-            "فایل ویدیویی یا صوتی را اینجا بکشید و رها کنید",
+            "فایل ویدیویی یا صوتی را اینجا بکشید و رها کنید — یا کلید U برای لینک استریم",
             stage.x + 24.0,
             cy + 46.0,
             stage.w - 48.0,
-            16.0,
+            15.0,
             TEXT_SECONDARY,
             true,
         );
         text.draw_text(
             canvas,
-            "MKV • MP4 • WebM • HEVC • AV1 • FLAC • Opus • ASS/SRT • HLS/RTSP",
+            "MKV • MP4 • WebM • HEVC • AV1 • FLAC • Opus • ASS/SRT • M3U8 • HLS/RTSP",
             stage.x + 24.0,
             cy + 78.0,
             stage.w - 48.0,
@@ -747,7 +985,6 @@ fn draw_stage(
         return;
     }
 
-    // Active playback visualization (shown for audio-only or mock preview mode).
     let is_audio = snap.audio_only || snap.kind.is_audio_only();
     let t = started_at.elapsed().as_secs_f32();
     let playing = snap.status == PlaybackStatus::Playing;
@@ -761,7 +998,6 @@ fn draw_stage(
     );
 
     if is_audio {
-        // Smooth minimalist audio spectrum visualizer
         let bars = 26usize;
         let bw = 7.0;
         let gap = 5.0;
@@ -800,7 +1036,6 @@ fn draw_stage(
             true,
         );
     } else if !player.is_real_engine() {
-        // Clean simulated video frame card when libmpv is not installed yet
         let card_w = (stage.w * 0.74).clamp(280.0, 760.0);
         let card_h = (card_w * 0.5625).min((stage.h - 48.0).max(160.0));
         let card = Rect::new(cx - card_w * 0.5, cy - card_h * 0.5, card_w, card_h);
@@ -810,10 +1045,11 @@ fn draw_stage(
 
         let res_label = if snap.video_width > 0 {
             format!(
-                "{}×{}  •  {}",
+                "{}×{}  •  {}  •  {}",
                 snap.video_width,
                 snap.video_height,
-                snap.kind.label_fa()
+                snap.kind.label_fa(),
+                snap.hwdec_active.as_deref().unwrap_or("software")
             )
         } else {
             snap.kind.label_fa().into()
@@ -840,11 +1076,11 @@ fn draw_stage(
         );
         text.draw_text(
             canvas,
-            "پیش‌نمایش بدون libmpv — برای رندر واقعی، libmpv-2.dll را اضافه کنید",
+            "پیش‌نمایش بدون libmpv — اسکریپت scripts/fetch-libmpv-windows.ps1 را اجرا کنید",
             card.x + 24.0,
             card.bottom() - 38.0,
             card.w - 48.0,
-            12.5,
+            12.0,
             ACCENT_AMBER,
             true,
         );
@@ -863,7 +1099,6 @@ fn draw_header(
     canvas.fill_rect(h, BG_PANEL, 0.98);
     canvas.fill_rect(Rect::new(0.0, h.bottom() - 1.0, h.w, 1.0), BORDER_SUBTLE, 1.0);
 
-    // Brand mark + engine status dot
     let logo = Rect::new(16.0, 12.0, 28.0, 28.0);
     canvas.fill_round_rect_gradient(logo, 8.0, ACCENT_CYAN, ACCENT_BLUE, 1.0);
     canvas.icon_play(logo.center_x(), logo.center_y(), 12.0, BG_VOID);
@@ -886,7 +1121,16 @@ fn draw_header(
         player.snapshot.title.as_str()
     };
     let title_max = (layout.profile_pill.x - 134.0).max(40.0);
-    text.draw_text(canvas, title_str, 122.0, 17.0, title_max, 13.0, TEXT_SECONDARY, false);
+    text.draw_text(
+        canvas,
+        title_str,
+        122.0,
+        17.0,
+        title_max,
+        13.0,
+        TEXT_SECONDARY,
+        false,
+    );
 
     // Memory profile pill
     let profile = player.snapshot.profile;
@@ -941,6 +1185,25 @@ fn draw_header(
         true,
     );
 
+    // URL stream button
+    let url_bg = if hover == HitTarget::UrlBtn {
+        BG_SURFACE_HOVER
+    } else {
+        BG_PANEL_ALT
+    };
+    canvas.fill_round_rect(layout.url_btn, 16.0, url_bg, 1.0);
+    canvas.stroke_round_rect(layout.url_btn, 16.0, 1.0, BORDER_SUBTLE, 0.9);
+    text.draw_text(
+        canvas,
+        "لینک",
+        layout.url_btn.x + 4.0,
+        layout.url_btn.y + 7.0,
+        layout.url_btn.w - 8.0,
+        12.0,
+        TEXT_PRIMARY,
+        true,
+    );
+
     // Open file button
     let open_bg = if hover == HitTarget::OpenBtn {
         BG_SURFACE_HOVER
@@ -950,18 +1213,18 @@ fn draw_header(
     canvas.fill_round_rect(layout.open_btn, 16.0, open_bg, 1.0);
     canvas.stroke_round_rect(layout.open_btn, 16.0, 1.0, BORDER_STRONG, 0.9);
     canvas.icon_folder(
-        layout.open_btn.x + 20.0,
+        layout.open_btn.x + 18.0,
         layout.open_btn.center_y(),
-        13.0,
+        12.5,
         TEXT_PRIMARY,
     );
     text.draw_text(
         canvas,
         "باز کردن",
-        layout.open_btn.x + 30.0,
+        layout.open_btn.x + 28.0,
         layout.open_btn.y + 7.0,
-        54.0,
-        12.5,
+        52.0,
+        12.0,
         TEXT_PRIMARY,
         true,
     );
@@ -999,12 +1262,33 @@ fn draw_drawer(
         canvas,
         &format!("لیست پخش ({})", player.playlist.len()),
         d.x + 16.0,
-        d.y + 14.0,
-        d.w - 32.0,
+        d.y + 12.0,
+        d.w - 100.0,
         14.0,
         TEXT_PRIMARY,
         false,
     );
+
+    if !player.playlist.is_empty() {
+        let clr_bg = if hover == HitTarget::PlaylistClear {
+            BG_SURFACE_HOVER
+        } else {
+            BG_PANEL_ALT
+        };
+        canvas.fill_round_rect(layout.playlist_clear_btn, 8.0, clr_bg, 1.0);
+        canvas.stroke_round_rect(layout.playlist_clear_btn, 8.0, 1.0, BORDER_SUBTLE, 0.9);
+        text.draw_text(
+            canvas,
+            "پاک کردن",
+            layout.playlist_clear_btn.x + 2.0,
+            layout.playlist_clear_btn.y + 5.0,
+            layout.playlist_clear_btn.w - 4.0,
+            10.5,
+            TEXT_SECONDARY,
+            true,
+        );
+    }
+
     canvas.fill_rect(
         Rect::new(d.x + 12.0, d.y + 40.0, d.w - 24.0, 1.0),
         BORDER_SUBTLE,
@@ -1026,12 +1310,12 @@ fn draw_drawer(
     }
 
     let current_idx = player.playlist.current_index();
-    for (r, idx) in &layout.drawer_items {
+    for (r, rm, idx) in &layout.drawer_items {
         let Some(item) = player.playlist.items().get(*idx) else {
             continue;
         };
         let is_cur = Some(*idx) == current_idx;
-        let is_hov = hover == HitTarget::PlaylistItem(*idx);
+        let is_hov = hover == HitTarget::PlaylistItem(*idx) || hover == HitTarget::PlaylistRemove(*idx);
         let bg = if is_cur {
             BG_SURFACE_ACTIVE
         } else if is_hov {
@@ -1053,7 +1337,7 @@ fn draw_drawer(
             &item.title,
             r.x + 14.0,
             r.y + 6.0,
-            r.w - 24.0,
+            r.w - 48.0,
             12.5,
             if is_cur { TEXT_PRIMARY } else { TEXT_SECONDARY },
             false,
@@ -1063,11 +1347,22 @@ fn draw_drawer(
             item.kind.label_fa(),
             r.x + 14.0,
             r.y + 24.0,
-            r.w - 24.0,
+            r.w - 48.0,
             11.0,
             if is_cur { ACCENT_CYAN } else { TEXT_MUTED },
             false,
         );
+        if is_hov {
+            let rm_col = if hover == HitTarget::PlaylistRemove(*idx) {
+                ACCENT_RED
+            } else {
+                TEXT_MUTED
+            };
+            let cx = rm.center_x();
+            let cy = rm.center_y();
+            canvas.draw_line(cx - 4.0, cy - 4.0, cx + 4.0, cy + 4.0, 1.6, rm_col, 1.0);
+            canvas.draw_line(cx + 4.0, cy - 4.0, cx - 4.0, cy + 4.0, 1.6, rm_col, 1.0);
+        }
     }
 }
 
@@ -1129,7 +1424,6 @@ fn draw_controls(
         canvas.fill_circle(knob_x, track_r.center_y(), kr, TEXT_PRIMARY, 1.0);
     }
 
-    // Hover timestamp tooltip above seekbar
     if hover == HitTarget::SeekBar && snap.duration_secs > 0.0 {
         let ratio = ((cursor.0 - sb.x) / sb.w).clamp(0.0, 1.0);
         let ts = format_timestamp(ratio as f64 * snap.duration_secs);
@@ -1149,7 +1443,6 @@ fn draw_controls(
         );
     }
 
-    // Time stamps left/right under seekbar
     let pos_txt = format_timestamp(snap.position_secs);
     let dur_txt = format_timestamp(snap.duration_secs);
     text.draw_text(
@@ -1173,7 +1466,6 @@ fn draw_controls(
         true,
     );
 
-    // Center transport cluster
     draw_icon_btn(canvas, layout.stop_btn, hover == HitTarget::StopBtn);
     canvas.icon_stop(
         layout.stop_btn.center_x(),
@@ -1223,11 +1515,11 @@ fn draw_controls(
     );
 
     let rep_label = match player.playlist.repeat {
-        vidu_core::RepeatMode::Off => "1x",
-        vidu_core::RepeatMode::All => "∞",
-        vidu_core::RepeatMode::One => "¹∞",
+        RepeatMode::Off => "1x",
+        RepeatMode::All => "∞",
+        RepeatMode::One => "¹∞",
     };
-    let rep_active = player.playlist.repeat != vidu_core::RepeatMode::Off;
+    let rep_active = player.playlist.repeat != RepeatMode::Off;
     draw_pill_btn(
         text,
         canvas,
@@ -1237,7 +1529,6 @@ fn draw_controls(
         rep_active,
     );
 
-    // Volume left cluster
     draw_icon_btn(canvas, layout.mute_btn, hover == HitTarget::MuteBtn);
     canvas.icon_volume(
         layout.mute_btn.center_x(),
@@ -1259,7 +1550,6 @@ fn draw_controls(
     }
     canvas.fill_circle(vb.x + vb.w * vr, vb.center_y(), 5.0, TEXT_PRIMARY, 1.0);
 
-    // Right cluster: speed, audio track, subtitle track, fullscreen
     draw_pill_btn(
         text,
         canvas,
@@ -1297,9 +1587,79 @@ fn draw_popup(
     layout: &Layout,
     popup: ActivePopup,
     hover: HitTarget,
+    url_buffer: &str,
     text: &mut TextRenderer,
     canvas: &mut Canvas<'_>,
 ) {
+    if popup == ActivePopup::UrlInput {
+        let mr = layout.url_modal;
+        // Soft dim backdrop
+        canvas.fill_rect(
+            Rect::new(0.0, 0.0, canvas.width as f32, canvas.height as f32),
+            BG_VOID,
+            0.55,
+        );
+        canvas.fill_round_rect(mr, 16.0, BG_PANEL, 0.99);
+        canvas.stroke_round_rect(mr, 16.0, 1.2, BORDER_STRONG, 1.0);
+        text.draw_text(
+            canvas,
+            "باز کردن لینک استریم یا فایل شبکه (HLS / RTSP / HTTP / M3U8)",
+            mr.x + 18.0,
+            mr.y + 18.0,
+            mr.w - 36.0,
+            13.5,
+            TEXT_PRIMARY,
+            false,
+        );
+        let input = Rect::new(mr.x + 18.0, mr.y + 58.0, mr.w - 36.0, 40.0);
+        canvas.fill_round_rect(input, 10.0, BG_STAGE, 1.0);
+        canvas.stroke_round_rect(input, 10.0, 1.2, ACCENT_CYAN, 0.75);
+        let display = if url_buffer.is_empty() {
+            "https://example.com/stream.m3u8"
+        } else {
+            url_buffer
+        };
+        text.draw_text(
+            canvas,
+            display,
+            input.x + 12.0,
+            input.y + 10.0,
+            input.w - 24.0,
+            13.0,
+            if url_buffer.is_empty() {
+                TEXT_MUTED
+            } else {
+                TEXT_PRIMARY
+            },
+            false,
+        );
+        draw_pill_btn(
+            text,
+            canvas,
+            layout.url_cancel_btn,
+            "لغو",
+            hover == HitTarget::UrlCancel,
+            false,
+        );
+        draw_pill_btn(
+            text,
+            canvas,
+            layout.url_paste_btn,
+            "چسباندن",
+            hover == HitTarget::UrlPaste,
+            false,
+        );
+        draw_pill_btn(
+            text,
+            canvas,
+            layout.url_submit_btn,
+            "پخش لینک",
+            hover == HitTarget::UrlSubmit,
+            true,
+        );
+        return;
+    }
+
     if popup == ActivePopup::None || layout.popup_rect.w <= 1.0 {
         return;
     }
@@ -1340,7 +1700,12 @@ fn draw_toast(
         return;
     };
     let w = layout.stage.w.min(540.0).max(200.0);
-    let r = Rect::new(layout.stage.center_x() - w * 0.5, HEADER_HEIGHT + 14.0, w, 34.0);
+    let y = if layout.hud_visible {
+        HEADER_HEIGHT + 14.0
+    } else {
+        20.0
+    };
+    let r = Rect::new(layout.stage.center_x() - w * 0.5, y, w, 34.0);
     canvas.fill_round_rect(r, 17.0, BG_PANEL_ALT, 0.94);
     canvas.stroke_round_rect(r, 17.0, 1.0, BORDER_STRONG, 0.85);
     text.draw_text(
@@ -1377,7 +1742,13 @@ fn draw_pill_btn(
         BG_PANEL_ALT
     };
     canvas.fill_round_rect(r, 9.0, bg, 1.0);
-    canvas.stroke_round_rect(r, 9.0, 1.0, if active { ACCENT_CYAN } else { BORDER_SUBTLE }, 0.9);
+    canvas.stroke_round_rect(
+        r,
+        9.0,
+        1.0,
+        if active { ACCENT_CYAN } else { BORDER_SUBTLE },
+        0.9,
+    );
     text.draw_text(
         canvas,
         label,

@@ -134,6 +134,76 @@ pub fn all_media_extensions() -> Vec<&'static str> {
     exts
 }
 
+/// Discovers external subtitle files sitting beside a local video file.
+/// Prioritizes Persian (`.fa` / `.fas` / `.per`) matches first, then exact stem matches.
+pub fn discover_sibling_subtitles(video_path: &Path) -> Vec<std::path::PathBuf> {
+    let (Some(parent), Some(stem)) = (
+        video_path.parent(),
+        video_path.file_stem().and_then(|s| s.to_str()),
+    ) else {
+        return Vec::new();
+    };
+    if stem.is_empty() || !parent.is_dir() {
+        return Vec::new();
+    }
+    let stem_lower = stem.to_ascii_lowercase();
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+
+    let mut matches: Vec<(u8, std::path::PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+        else {
+            continue;
+        };
+        if !SUBTITLE_EXTENSIONS.contains(&ext.as_str()) {
+            continue;
+        }
+        let Some(sub_stem) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+        else {
+            continue;
+        };
+
+        let exact_match = sub_stem == stem_lower;
+        let lang_prefixed = sub_stem.starts_with(&format!("{stem_lower}."))
+            || sub_stem.starts_with(&format!("{stem_lower}_"))
+            || sub_stem.starts_with(&format!("{stem_lower}-"));
+        if !exact_match && !lang_prefixed {
+            continue;
+        }
+
+        let priority = if sub_stem.ends_with(".fa")
+            || sub_stem.ends_with(".fas")
+            || sub_stem.ends_with(".per")
+            || sub_stem.ends_with("_fa")
+            || sub_stem.ends_with("-fa")
+        {
+            0
+        } else if exact_match {
+            1
+        } else if sub_stem.ends_with(".en") || sub_stem.ends_with(".eng") {
+            2
+        } else {
+            3
+        };
+        matches.push((priority, path));
+    }
+
+    matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    matches.into_iter().map(|(_, p)| p).collect()
+}
+
 fn extension_from_str(s: &str) -> Option<String> {
     Path::new(s)
         .extension()

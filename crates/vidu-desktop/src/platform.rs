@@ -1,5 +1,5 @@
-//! Platform hooks: native child window (`wid`) for zero-copy libmpv rendering
-//! and native Open File dialog without heavy external UI frameworks.
+//! Platform hooks: native child window (`wid`) for zero-copy libmpv rendering,
+//! native Open File dialog, and clipboard paste without heavy UI frameworks.
 
 use std::path::PathBuf;
 use winit::window::Window;
@@ -8,7 +8,9 @@ use winit::window::Window;
 pub struct VideoHost {
     #[cfg(target_os = "windows")]
     hwnd: isize,
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    x11_window: Option<usize>,
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     _placeholder: (),
 }
 
@@ -26,7 +28,21 @@ impl VideoHost {
             Some(Self { hwnd: hwnd as isize })
         }
 
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let handle = parent.window_handle().ok()?;
+            let x11_window = match handle.as_raw() {
+                RawWindowHandle::Xlib(x) => Some(x.window as usize),
+                RawWindowHandle::Xcb(x) => Some(x.window.get() as usize),
+                _ => None,
+            };
+            x11_window.map(|w| Self {
+                x11_window: Some(w),
+            })
+        }
+
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             let _ = parent;
             None
@@ -38,7 +54,11 @@ impl VideoHost {
         {
             Some(self.hwnd as usize)
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
+        {
+            self.x11_window
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             None
         }
@@ -164,6 +184,47 @@ pub fn open_media_dialog() -> Option<PathBuf> {
         let len = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
         let path = OsString::from_wide(&file_buf[..len]);
         Some(PathBuf::from(path))
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// Reads plain UTF-16 text from the OS clipboard (used for `Ctrl+V` stream URLs).
+pub fn read_clipboard_text() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows_sys::Win32::System::DataExchange::{
+            CloseClipboard, GetClipboardData, OpenClipboard,
+        };
+        use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+
+        const CF_UNICODETEXT: u32 = 13;
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let result = (|| {
+            let handle = GetClipboardData(CF_UNICODETEXT);
+            if handle.is_null() {
+                return None;
+            }
+            let ptr = GlobalLock(handle) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let mut len = 0usize;
+            while len < 4096 && *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let text = String::from_utf16_lossy(slice);
+            let _ = GlobalUnlock(handle);
+            Some(text)
+        })();
+        CloseClipboard();
+        result
     }
 
     #[cfg(not(target_os = "windows"))]

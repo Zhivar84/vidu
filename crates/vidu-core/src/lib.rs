@@ -13,10 +13,11 @@ pub use backend::{MockBackend, PlaybackBackend};
 pub use config::{UiLanguage, ViduConfig};
 pub use error::{Result, ViduError};
 pub use media::{
-    all_media_extensions, classify_source, display_title, MediaKind, TrackInfo, TrackKind,
-    AUDIO_EXTENSIONS, PLAYLIST_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS,
+    all_media_extensions, classify_source, discover_sibling_subtitles, display_title, MediaKind,
+    TrackInfo, TrackKind, AUDIO_EXTENSIONS, PLAYLIST_EXTENSIONS, SUBTITLE_EXTENSIONS,
+    VIDEO_EXTENSIONS,
 };
-pub use playlist::{Playlist, PlaylistItem, RepeatMode};
+pub use playlist::{load_m3u_file, parse_m3u_content, Playlist, PlaylistItem, RepeatMode};
 pub use profile::{MemoryProfile, ProfileTuning};
 pub use state::{format_timestamp, PlaybackStatus, PlayerEvent, PlayerSnapshot};
 
@@ -91,6 +92,24 @@ impl ViduPlayer {
         if kind == MediaKind::Subtitle {
             return self.add_subtitle(trimmed);
         }
+        if kind == MediaKind::Playlist {
+            let path = Path::new(trimmed);
+            if path.is_file() {
+                if let Ok(entries) = load_m3u_file(path) {
+                    if !entries.is_empty() {
+                        self.save_current_resume();
+                        self.playlist.clear();
+                        for (src, title) in entries {
+                            self.playlist.push_with_title(src, title);
+                        }
+                        if let Some(first) = self.playlist.select(0).map(|i| i.source.clone()) {
+                            return self.open_internal(&first);
+                        }
+                    }
+                }
+            }
+        }
+        self.save_current_resume();
         self.playlist.replace_single(trimmed);
         self.open_internal(trimmed)
     }
@@ -100,6 +119,39 @@ impl ViduPlayer {
         let trimmed = source.trim();
         if trimmed.is_empty() {
             return Err(ViduError::InvalidSource("empty media source".into()));
+        }
+        let kind = classify_source(trimmed);
+        if kind == MediaKind::Subtitle {
+            self.add_subtitle(trimmed)?;
+            return Ok(self.playlist.current_index().unwrap_or(0));
+        }
+        if kind == MediaKind::Playlist {
+            let path = Path::new(trimmed);
+            if path.is_file() {
+                if let Ok(entries) = load_m3u_file(path) {
+                    if !entries.is_empty() {
+                        let first_idx = self.playlist.len();
+                        for (src, title) in entries {
+                            self.playlist.push_with_title(src, title);
+                        }
+                        if autoplay_if_idle
+                            && matches!(
+                                self.snapshot.status,
+                                PlaybackStatus::Idle
+                                    | PlaybackStatus::Stopped
+                                    | PlaybackStatus::Ended
+                            )
+                        {
+                            if let Some(first) =
+                                self.playlist.select(first_idx).map(|i| i.source.clone())
+                            {
+                                self.open_internal(&first)?;
+                            }
+                        }
+                        return Ok(first_idx);
+                    }
+                }
+            }
         }
         let idx = self.playlist.push(trimmed);
         if autoplay_if_idle
@@ -143,12 +195,36 @@ impl ViduPlayer {
         self.playlist.remove(index);
     }
 
+    pub fn clear_playlist(&mut self) {
+        self.playlist.clear();
+    }
+
+    pub fn save_current_resume(&mut self) {
+        if let Some(src) = self.snapshot.source.as_deref() {
+            self.config.save_resume_position(
+                src,
+                self.snapshot.position_secs,
+                self.snapshot.duration_secs,
+            );
+        }
+    }
+
+    pub fn resume_position_for(&self, source: &str) -> Option<f64> {
+        self.config.get_resume_position(source)
+    }
+
+    pub fn save_state(&mut self) -> Result<()> {
+        self.save_current_resume();
+        self.config.save(None)
+    }
+
     pub fn toggle_repeat(&mut self) -> RepeatMode {
         self.playlist.repeat = self.playlist.repeat.next();
         self.playlist.repeat
     }
 
     fn open_internal(&mut self, source: &str) -> Result<()> {
+        self.save_current_resume();
         let kind = classify_source(source);
         self.snapshot.source = Some(source.to_string());
         self.snapshot.title = display_title(source);
@@ -165,11 +241,25 @@ impl ViduPlayer {
             .apply_profile(self.snapshot.profile, effective_audio_only);
 
         let res = self.backend.load(source);
-        if let Err(ref err) = res {
-            self.snapshot.status = PlaybackStatus::Error;
-            self.snapshot.last_error = Some(err.to_string());
+        match res {
+            Ok(()) => {
+                // Auto-load matching local subtitle files (Persian `.fa.*` prioritized first).
+                if kind == MediaKind::Video {
+                    let path = Path::new(source);
+                    if path.is_file() {
+                        for sub in discover_sibling_subtitles(path).into_iter().take(4) {
+                            let _ = self.backend.add_subtitle_file(&sub.to_string_lossy());
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Err(err) => {
+                self.snapshot.status = PlaybackStatus::Error;
+                self.snapshot.last_error = Some(err.to_string());
+                Err(err)
+            }
         }
-        res
     }
 
     pub fn play(&mut self) -> Result<()> {
@@ -207,6 +297,7 @@ impl ViduPlayer {
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        self.save_current_resume();
         self.backend.stop()?;
         self.snapshot.status = PlaybackStatus::Stopped;
         self.snapshot.position_secs = 0.0;
@@ -614,5 +705,59 @@ mod tests {
         assert_eq!(tracks[0].kind, TrackKind::Video);
         assert_eq!(tracks[1].lang.as_deref(), Some("fa"));
         assert!(tracks[2].external);
+    }
+
+    #[test]
+    fn parses_m3u_playlist_with_titles_and_relative_paths() {
+        let m3u = "\u{feff}#EXTM3U\n\
+                   #EXTINF:125,اپیزود اول\n\
+                   ep1.mkv\n\
+                   #EXTINF:-1,Live Stream\n\
+                   https://example.com/live.m3u8\n";
+        let base = Path::new("/media/series");
+        let parsed = parse_m3u_content(m3u, Some(base));
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed[0].0.ends_with("ep1.mkv"));
+        assert_eq!(parsed[0].1.as_deref(), Some("اپیزود اول"));
+        assert_eq!(parsed[1].0, "https://example.com/live.m3u8");
+        assert_eq!(parsed[1].1.as_deref(), Some("Live Stream"));
+    }
+
+    #[test]
+    fn discovers_sibling_subtitles_prioritizing_persian() {
+        let tmp = std::env::temp_dir().join(format!("vidu_sub_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let video = tmp.join("movie.mkv");
+        std::fs::write(&video, b"").unwrap();
+        std::fs::write(tmp.join("movie.en.srt"), b"").unwrap();
+        std::fs::write(tmp.join("movie.srt"), b"").unwrap();
+        std::fs::write(tmp.join("movie.fa.ass"), b"").unwrap();
+        std::fs::write(tmp.join("other.srt"), b"").unwrap();
+
+        let found = discover_sibling_subtitles(&video);
+        let names: Vec<String> = found
+            .iter()
+            .filter_map(|p| p.file_name()?.to_str().map(str::to_string))
+            .collect();
+        assert_eq!(names, vec!["movie.fa.ass", "movie.srt", "movie.en.srt"]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn resume_positions_respect_thresholds_and_bounds() {
+        let mut cfg = ViduConfig::default();
+        cfg.max_recent_items = 2;
+        cfg.save_resume_position("too-early.mkv", 2.0, 120.0);
+        assert_eq!(cfg.get_resume_position("too-early.mkv"), None);
+
+        cfg.save_resume_position("near-end.mkv", 115.0, 120.0);
+        assert_eq!(cfg.get_resume_position("near-end.mkv"), None);
+
+        cfg.save_resume_position("a.mkv", 45.0, 120.0);
+        cfg.save_resume_position("b.mkv", 60.0, 120.0);
+        cfg.save_resume_position("c.mkv", 75.0, 120.0);
+        assert_eq!(cfg.get_resume_position("a.mkv"), None);
+        assert_eq!(cfg.get_resume_position("c.mkv"), Some(75.0));
     }
 }

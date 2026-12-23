@@ -1,6 +1,7 @@
 package app.vidu.player
 
 import android.os.Bundle
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,7 +20,7 @@ import androidx.compose.ui.viewinterop.AndroidView
  * Thin native Android shell (Kotlin + Material 3) backed by `vidu-core` + `libmpv`.
  *
  * Zero extra VM overhead: relies on the system Android UI toolkit, hardware
- * MediaCodec decoding via `libmpv`, and strict memory profiles (`Low RAM`,
+ * MediaCodec decoding via `libmpv`, and configurable memory profiles (`Low RAM`,
  * `Balanced`, `High Quality`).
  */
 class MainActivity : ComponentActivity() {
@@ -43,9 +44,13 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 ViduMobileScreen(
+                    onSurfaceChanged = { surface ->
+                        if (handle != 0L) ViduBridge.setVideoSurface(handle, surface)
+                    },
                     onTogglePlay = { if (handle != 0L) ViduBridge.playPause(handle) },
-                    onSeekDelta = { _ -> /* wire poll snapshot position + seekAbsolute */ },
+                    onSeekDelta = { delta -> if (handle != 0L) ViduBridge.seekRelative(handle, delta) },
                     onSelectProfile = { p -> if (handle != 0L) ViduBridge.setProfile(handle, p) },
+                    onToggleAudioOnly = { ao -> if (handle != 0L) ViduBridge.setAudioOnly(handle, ao) },
                 )
             }
         }
@@ -62,11 +67,14 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ViduMobileScreen(
+    onSurfaceChanged: (android.view.Surface?) -> Unit,
     onTogglePlay: () -> Unit,
     onSeekDelta: (Double) -> Unit,
     onSelectProfile: (Int) -> Unit,
+    onToggleAudioOnly: (Boolean) -> Unit,
 ) {
     var profile by remember { mutableIntStateOf(1) }
+    var audioOnly by remember { mutableStateOf(false) }
     val profileLabels = listOf("کم‌مصرف", "متعادل", "کیفیت بالا")
 
     Column(
@@ -74,16 +82,28 @@ private fun ViduMobileScreen(
             .fillMaxSize()
             .background(Color(0xFF080A0F))
     ) {
-        // Header bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(0xFF131823))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Vidu", color = Color(0xFFF1F5F9), style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Vidu",
+                color = Color(0xFFF1F5F9),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            FilterChip(
+                selected = audioOnly,
+                onClick = {
+                    audioOnly = !audioOnly
+                    onToggleAudioOnly(audioOnly)
+                },
+                label = { Text(if (audioOnly) "فقط صوت" else "ویدیو") },
+            )
             FilledTonalButton(
                 onClick = {
                     profile = (profile + 1) % 3
@@ -95,15 +115,34 @@ private fun ViduMobileScreen(
             }
         }
 
-        // Hardware-accelerated video surface
         AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            factory = { context -> SurfaceView(context) },
+            factory = { context ->
+                SurfaceView(context).apply {
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            onSurfaceChanged(holder.surface)
+                        }
+
+                        override fun surfaceChanged(
+                            holder: SurfaceHolder,
+                            format: Int,
+                            width: Int,
+                            height: Int,
+                        ) {
+                            onSurfaceChanged(holder.surface)
+                        }
+
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            onSurfaceChanged(null)
+                        }
+                    })
+                }
+            },
         )
 
-        // Bottom dock controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()

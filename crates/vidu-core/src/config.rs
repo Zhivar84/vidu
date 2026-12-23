@@ -26,6 +26,8 @@ pub struct ViduConfig {
     pub mpv_library_path: Option<PathBuf>,
     pub max_recent_items: usize,
     pub recent_items: Vec<String>,
+    /// Bounded `(source, position_secs)` map for mpv-style resume playback.
+    pub resume_positions: Vec<(String, f64)>,
 }
 
 impl Default for ViduConfig {
@@ -42,6 +44,7 @@ impl Default for ViduConfig {
             mpv_library_path: None,
             max_recent_items: 25,
             recent_items: Vec::new(),
+            resume_positions: Vec::new(),
         }
     }
 }
@@ -85,5 +88,26 @@ impl ViduConfig {
         self.recent_items.insert(0, source);
         let cap = self.max_recent_items.max(1);
         self.recent_items.truncate(cap);
+    }
+
+    /// Saves playback position when meaningfully inside a media file.
+    pub fn save_resume_position(&mut self, source: &str, position_secs: f64, duration_secs: f64) {
+        if source.trim().is_empty() || !position_secs.is_finite() {
+            return;
+        }
+        self.resume_positions.retain(|(s, _)| s != source);
+        // Ignore very start (<5s) or very end (within 10s of EOF) to avoid annoying resumes.
+        if position_secs >= 5.0 && (duration_secs <= 0.0 || position_secs + 10.0 < duration_secs) {
+            self.resume_positions.insert(0, (source.to_string(), position_secs));
+            let cap = self.max_recent_items.max(1);
+            self.resume_positions.truncate(cap);
+        }
+    }
+
+    pub fn get_resume_position(&self, source: &str) -> Option<f64> {
+        self.resume_positions
+            .iter()
+            .find(|(s, _)| s == source)
+            .map(|(_, pos)| *pos)
     }
 }

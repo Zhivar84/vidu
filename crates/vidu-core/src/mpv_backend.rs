@@ -475,8 +475,11 @@ impl PlaybackBackend for MpvBackend {
 
     fn apply_profile(&mut self, profile: MemoryProfile, audio_only: bool) -> Result<()> {
         for (k, v) in profile.mpv_options(audio_only) {
-            if k == "idle" || k == "input-default-bindings" || k == "input-vo-keyboard" || k == "osc"
-            {
+            // Skip pre-init-only or output-driver options that can fail to swap at runtime.
+            if matches!(
+                k,
+                "idle" | "input-default-bindings" | "input-vo-keyboard" | "osc" | "vo"
+            ) {
                 continue;
             }
             if let Err(err) = self.set_prop(k, v) {
