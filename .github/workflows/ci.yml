@@ -133,11 +133,14 @@ jobs:
   desktop-linux:
     needs: [create-release]
     if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
-    runs-on: ubuntu-latest
+    # Keep packaged binaries compatible with glibc 2.35 and newer.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-glibc-2.35
       - name: Install Linux windowing/font libs
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libfontconfig1-dev dpkg-dev
       - run: cargo test --workspace --locked
@@ -162,7 +165,7 @@ jobs:
           Section: video
           Priority: optional
           Architecture: amd64
-          Depends: zenity, libmpv2 | libmpv1, libxkbcommon0, libwayland-client0, libx11-6, libfontconfig1
+          Depends: libc6 (>= 2.35), zenity, libmpv2 | libmpv1, libxkbcommon0, libwayland-client0, libx11-6, libfontconfig1
           Maintainer: Vidu Contributors
           Description: Low-RAM universal video/audio player built in Rust
           EOF

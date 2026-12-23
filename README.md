@@ -35,7 +35,7 @@
 
 **اندروید** — [فایل APK](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-android-universal.apk) برای گوشی‌های ARM آماده شده. این بسته آزمایشیه و با کلید توسعه ساخته می‌شه. ممکنه اندروید اجازهٔ نصب مستقیم روی نسخهٔ قبلی رو نده.
 
-**لینوکس** — روی دبیان و اوبونتوی ۶۴ بیتی، [بستهٔ deb](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.deb) رو بگیر و توی پوشهٔ دانلود دستور `sudo apt install ./vidu-linux-x64.deb` رو اجرا کن. برای [آرشیو tar.gz](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.tar.gz)، اول libmpv و Zenity رو نصب کن، بعد از استخراج، داخل پوشهٔ برنامه `./vidu-desktop` رو اجرا کن.
+**لینوکس** — فایل‌های اصلی ۰٫۳٫۲ به glibc نسخهٔ ۲٫۴۳ یا بالاتر نیاز دارن. با `ldd --version` می‌تونی نسخهٔ سیستم رو ببینی. روی دبیان و اوبونتوی ۶۴ بیتی، [بستهٔ deb](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.deb) رو بگیر و توی پوشهٔ دانلود دستور `sudo apt install ./vidu-linux-x64.deb` رو اجرا کن. برای [آرشیو tar.gz](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.tar.gz)، اول libmpv و Zenity رو نصب کن، بعد از استخراج، داخل پوشهٔ برنامه `./vidu-desktop` رو اجرا کن.
 
 ## چطور فیلم‌ها با ویدو باز بشن؟
 
