@@ -1,8 +1,24 @@
-# Vidu — `0.3.0` (آزمایشی ویندوز بومی) / `v0.2.1` (پایدار)
+# Vidu — `v0.3.0`
 
-یه پخش‌کنندهٔ سبک، سریع و همه‌فرمت ویدیو و صوت با رابط **راست‌چین (RTL)**، بدون پنجرهٔ کنسول مزاحم، و با **هستهٔ مستقل Rust** روی ویندوز `0.3.0` (**بدون `libmpv` و بدون نیاز به نصب هیچ برنامهٔ جانبی!**).
+یه پخش‌کنندهٔ سبک، سریع و همه‌فرمت ویدیو و صوت با رابط **راست‌چین (RTL)**، بدون پنجرهٔ کنسول مزاحم، و با **هستهٔ مستقل Rust** روی ویندوز (**بدون `libmpv` و بدون نیاز به نصب هیچ برنامهٔ جانبی!**).
 
-> **وضعیت انتشار:** تگ عمومی `v0.3.0` هنوز زده **نشده**؛ بیلد آزمایشی ویندوز `0.3.0` از طریق Artifactهای GitHub Actions در دسترسه و لینک‌های پایدار قبلی (`v0.2.1`) دست‌نخورده مونده‌ان. گزارش کامل بازسازی و مقایسهٔ رم توی [`docs/rewrite-status.md`](docs/rewrite-status.md) هست.
+> گزارش کامل بازسازی، آزمایش‌ها و مقایسهٔ رم توی [`docs/rewrite-status.md`](docs/rewrite-status.md) هست. نسخهٔ قدیمی `libmpv` هم روی تگ [`v0.2.1`](https://github.com/Zhivar84/vidu/releases/tag/v0.2.1) دست‌نخورده نگه داشته شده.
+
+---
+
+## کدوم فایل رو دانلود کنم؟ (نسخهٔ [`v0.3.0`](https://github.com/Zhivar84/vidu/releases/tag/v0.3.0))
+
+| سیستم‌عامل | نوع | فایل دانلودی | توضیح |
+|---|---|---|---|
+| **Windows (64-bit)** | **نصبی (Setup)** | [Vidu-0.3.0-Setup-x64.exe](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/Vidu-0.3.0-Setup-x64.exe) | موتور مستقل Rust + FFmpeg 8.1.4 LGPL (بدون `libmpv`) + میانبر منو و راست‌کلیک Open with |
+| **Windows (64-bit)** | **پرتابل (بدون نصب)** | [Vidu-0.3.0-Portable-x64.zip](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/Vidu-0.3.0-Portable-x64.zip) | استخراج کن و بازش کن؛ تنظیمات (`config.toml`) کنار برنامه ذخیره می‌شه |
+| **Windows (64-bit)** | **چک‌سام‌ها** | [SHA256SUMS.txt](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/SHA256SUMS.txt) | هش SHA-256 فایل‌های پرتابل و نصبی |
+| **Linux (amd64)** | **نصبی (`.deb`)** | [vidu-linux-x64.deb](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/vidu-linux-x64.deb) | `sudo apt install ./vidu-linux-x64.deb` (فعلاً مسیر سازگار `libmpv`) |
+| **Linux (amd64)** | **پرتابل (`tar.gz`)** | [vidu-linux-x64.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/vidu-linux-x64.tar.gz) | اکسترکت و `./vidu-desktop` |
+| **Android** | **APK یک‌پارچه** | [vidu-android-universal.apk](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/vidu-android-universal.apk) | شامل `libmpv.so` (`arm64-v8a` / `armeabi-v7a`) |
+| **iOS** | **بستهٔ Xcode** | [Release v0.3.0](https://github.com/Zhivar84/vidu/releases/tag/v0.3.0) | نیاز به بیلد Xcode روی macOS (بستهٔ `vidu-ios-staticlib.tar.gz` پس از اتمام runner مک اضافه می‌شود) |
+
+*(ابزارهای برنامه‌نویسی شامل `vidu-cli.exe`، `vidu_ffi.dll` و `vidu.h` جداگانه در `vidu-sdk-windows-x64.zip` داخل همین ریلیز قرار دارند.)*
 
 ---
 
@@ -22,21 +38,6 @@
 
 - **حالت پرتابل واقعی:** کنار `vidu-desktop.exe` فایل `vidu.portable` قرار داره، پس تنظیمات (`config.toml`) همون‌جا ذخیره می‌شن و هیچ تغییری توی `%APPDATA%` یا رجیستری نمی‌ده.
 - **پشتیبانی از سرعت با حفظ زیر و بمی (WSOLA در Rust)، اکولایزر ۳بانده + حالت شب، مونو/استریو، چرخش، آینه، اسکرین‌شات PNG و زیرنویس داخلی/خارجی SRT/VTT/ASS.**
-
----
-
-## لینک‌های دانلود پایدار قبلی ([`v0.2.1`](https://github.com/Zhivar84/vidu/releases/tag/v0.2.1))
-
-| سیستم‌عامل | نوع | فایل دانلودی | توضیح |
-|---|---|---|---|
-| **Windows (64-bit)** | **نصبی (Setup)** | [Vidu-0.2.1-Setup-x64.exe](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/Vidu-0.2.1-Setup-x64.exe) | نسخهٔ پایدار قبلی (`libmpv`) |
-| **Windows (64-bit)** | **پرتابل** | [Vidu-0.2.1-Portable-x64.zip](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/Vidu-0.2.1-Portable-x64.zip) | نسخهٔ پایدار قبلی (`libmpv`) |
-| **Linux (amd64)** | **نصبی (`.deb`)** | [vidu-linux-x64.deb](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-linux-x64.deb) | `sudo apt install ./vidu-linux-x64.deb` |
-| **Linux (amd64)** | **پرتابل (`tar.gz`)** | [vidu-linux-x64.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-linux-x64.tar.gz) | اکسترکت و `./vidu-desktop` |
-| **Android** | **APK یک‌پارچه** | [vidu-android-universal.apk](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-android-universal.apk) | شامل `libmpv.so` (`arm64-v8a` / `armeabi-v7a`) |
-| **iOS** | **بستهٔ Xcode** | [vidu-ios-staticlib.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.2.1/vidu-ios-staticlib.tar.gz) | نیاز به بیلد Xcode روی macOS |
-
-*(فایل‌های آزمایشی ویندوز **`0.3.0`** شامل `Vidu-0.3.0-Portable-x64.zip`، `Vidu-0.3.0-Setup-x64.exe` و `SHA256SUMS.txt` از صفحهٔ Actions روی همین مخزن قابل دریافت‌اند؛ ابزارهای توسعه `vidu-cli.exe` / `vidu_ffi.dll` / `vidu.h` جداگانه در `vidu-sdk-windows-x64.zip` قرار می‌گیرند.)*
 
 ---
 
