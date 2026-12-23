@@ -1,0 +1,29 @@
+name: Attach verified Vidu 0.3.2 Linux packages
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/linux-compat.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51424025550
+          name: vidu-linux-x64
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mv vidu-linux-x64.deb vidu-linux-x64-glibc235.deb
+          mv vidu-linux-x64.tar.gz vidu-linux-x64-glibc235.tar.gz
+          cat > SHA256SUMS-glibc235.txt <<'SUMS'
+          753d44f9443db06b41fda9fd082d12fc93f6591bd37e128b542d523e117caa32  vidu-linux-x64-glibc235.deb
+          67fe2585b2c4a9c71f1d40ba746383a237dafb945958e1ed2bf91f9246425477  vidu-linux-x64-glibc235.tar.gz
+          SUMS
+          sha256sum --check SHA256SUMS-glibc235.txt
+          gh release upload v0.3.2 --repo Zhivar84/vidu SHA256SUMS-glibc235.txt vidu-linux-x64-glibc235.deb vidu-linux-x64-glibc235.tar.gz
