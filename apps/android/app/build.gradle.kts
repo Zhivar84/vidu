@@ -27,6 +27,8 @@ android {
         }
     }
 
+    ndkVersion = "27.2.12479018"
+
     System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let {
         ndkPath = it
     }
