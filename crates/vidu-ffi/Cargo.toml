@@ -1,0 +1,13 @@
+[package]
+name = "vidu-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C ABI bridge for Vidu Core (Android JNI, iOS Swift/ObjC, and external frontends)"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+serde_json.workspace = true
+vidu-core.workspace = true

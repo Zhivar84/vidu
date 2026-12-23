@@ -1,0 +1,11 @@
+Vidu Media Player
+Copyright (C) 2026 Vidu Contributors
+
+This project is licensed under the GNU Lesser General Public License v2.1 or later
+(LGPL-2.1-or-later), chosen for clean compatibility with dynamically linked
+libmpv, FFmpeg (LGPL configuration), libplacebo, and libass.
+
+If you build FFmpeg/libmpv with --enable-gpl (e.g., including libx264/libx265),
+the combined distributed binary must comply with the corresponding GPL license.
+
+Full license text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html

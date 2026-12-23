@@ -1,0 +1,9 @@
+[package]
+name = "vidu-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lightweight mpv-inspired command-line frontend for Vidu"
+
+[dependencies]
+vidu-core.workspace = true

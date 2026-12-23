@@ -1,0 +1,42 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vidu-core",
+    "crates/vidu-ffi",
+    "crates/vidu-cli",
+    "crates/vidu-desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-2.1-or-later"
+authors = ["Vidu Contributors"]
+repository = "https://github.com/mpv-player/mpv"
+
+[workspace.dependencies]
+crossbeam-channel = "0.5.17"
+dirs = "7.0.0"
+libloading = "0.8.9"
+parking_lot = "0.12.5"
+raw-window-handle = "0.6.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+toml = "1.1.8"
+tracing = "0.1.44"
+vidu-core = { path = "crates/vidu-core" }
+
+# Balanced low-RAM, compact, high-performance release profile
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+# Ultra-compact profile for mobile / low-memory devices
+[profile.mobile]
+inherits = "release"
+opt-level = "z"
+lto = "fat"

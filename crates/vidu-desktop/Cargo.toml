@@ -1,0 +1,26 @@
+[package]
+name = "vidu-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sleek, low-RAM desktop frontend for Vidu (winit + softbuffer + cosmic-text + native libmpv embedding)"
+
+[dependencies]
+cosmic-text = "0.12.1"
+raw-window-handle.workspace = true
+softbuffer = { version = "0.4.8", default-features = false }
+vidu-core.workspace = true
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+softbuffer = { version = "0.4.8", features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+winit = { version = "0.30.13", features = ["x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,0 +1,21 @@
+[package]
+name = "vidu-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared low-RAM cross-platform media playback engine for Vidu (dynamic libmpv + fallback mock backend)"
+
+[features]
+default = ["mpv"]
+mpv = ["dep:libloading"]
+
+[dependencies]
+crossbeam-channel.workspace = true
+dirs.workspace = true
+libloading = { workspace = true, optional = true }
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
