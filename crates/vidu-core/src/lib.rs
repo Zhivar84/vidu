@@ -13,14 +13,15 @@ pub mod mpv_backend;
 pub use backend::{MockBackend, PlaybackBackend};
 pub use config::{UiLanguage, ViduConfig};
 pub use controls::{
-    default_screenshot_path, load_mpv_conf, parse_mpv_conf, AbLoop, AspectRatio, AudioEqPreset,
-    ChapterInfo, HwdecMode, ScreenshotMode, SleepTimer, SubtitleStyle, VideoColor, EQ_BANDS_HZ,
+    default_screenshot_path, load_mpv_conf, parse_input_conf, parse_mpv_conf, AbLoop, AspectRatio,
+    AudioChannels, AudioEqPreset, ChapterInfo, HwdecMode, ScreenshotMode, SleepTimer,
+    SubtitleStyle, ToneMapping, VideoColor, EQ_BANDS_HZ,
 };
 pub use error::{Result, ViduError};
 pub use media::{
-    all_media_extensions, classify_source, discover_sibling_subtitles, display_title, MediaKind,
-    TrackInfo, TrackKind, AUDIO_EXTENSIONS, PLAYLIST_EXTENSIONS, SUBTITLE_EXTENSIONS,
-    VIDEO_EXTENSIONS,
+    all_media_extensions, classify_source, discover_sibling_audio, discover_sibling_subtitles,
+    display_title, MediaKind, TrackInfo, TrackKind, AUDIO_EXTENSIONS, PLAYLIST_EXTENSIONS,
+    SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS,
 };
 pub use playlist::{load_m3u_file, parse_m3u_content, Playlist, PlaylistItem, RepeatMode};
 pub use profile::{MemoryProfile, ProfileTuning};
@@ -256,6 +257,9 @@ impl ViduPlayer {
                     if path.is_file() {
                         for sub in discover_sibling_subtitles(path).into_iter().take(4) {
                             let _ = self.backend.add_subtitle_file(&sub.to_string_lossy());
+                        }
+                        for aud in discover_sibling_audio(path).into_iter().take(2) {
+                            let _ = self.backend.add_audio_file(&aud.to_string_lossy());
                         }
                     }
                 }
@@ -566,6 +570,58 @@ impl ViduPlayer {
         self.backend.set_deinterlace(next)?;
         self.snapshot.deinterlace = next;
         Ok(next)
+    }
+
+    pub fn toggle_deband(&mut self) -> Result<bool> {
+        let next = !self.snapshot.deband;
+        self.backend.set_deband(next)?;
+        self.snapshot.deband = next;
+        Ok(next)
+    }
+
+    pub fn cycle_tone_mapping(&mut self) -> Result<ToneMapping> {
+        let next = self.snapshot.tone_mapping.next();
+        self.backend.set_tone_mapping(next)?;
+        self.snapshot.tone_mapping = next;
+        Ok(next)
+    }
+
+    pub fn toggle_hflip(&mut self) -> Result<bool> {
+        let next = !self.snapshot.video_hflip;
+        self.backend.set_video_flip(next, self.snapshot.video_vflip)?;
+        self.snapshot.video_hflip = next;
+        Ok(next)
+    }
+
+    pub fn toggle_vflip(&mut self) -> Result<bool> {
+        let next = !self.snapshot.video_vflip;
+        self.backend.set_video_flip(self.snapshot.video_hflip, next)?;
+        self.snapshot.video_vflip = next;
+        Ok(next)
+    }
+
+    pub fn toggle_sub_visibility(&mut self) -> Result<bool> {
+        self.snapshot.sub_style.visible = !self.snapshot.sub_style.visible;
+        self.backend.set_subtitle_style(&self.snapshot.sub_style)?;
+        Ok(self.snapshot.sub_style.visible)
+    }
+
+    pub fn cycle_audio_channels(&mut self) -> Result<AudioChannels> {
+        let next = self.snapshot.audio_channels.next();
+        self.backend.set_audio_channels(next)?;
+        self.snapshot.audio_channels = next;
+        Ok(next)
+    }
+
+    pub fn toggle_pitch_correction(&mut self) -> Result<bool> {
+        let next = !self.snapshot.pitch_correction;
+        self.backend.set_pitch_correction(next)?;
+        self.snapshot.pitch_correction = next;
+        Ok(next)
+    }
+
+    pub fn send_raw_command(&mut self, args: &[&str]) -> Result<()> {
+        self.backend.send_raw_command(args)
     }
 
     pub fn toggle_ontop(&mut self) -> bool {
@@ -1035,5 +1091,20 @@ mod tests {
         assert_eq!(chs.len(), 2);
         assert_eq!(chs[1].title, "Act 1");
         assert!((chs[1].time_secs - 95.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn parses_input_conf_and_new_mpv_toggles() {
+        let bindings = parse_input_conf("# ignore\nSPACE cycle pause\nCTRL+s screenshot\n");
+        assert_eq!(bindings.len(), 2);
+        assert_eq!(bindings[0], ("SPACE".into(), "cycle pause".into()));
+
+        let mut p = ViduPlayer::new(ViduConfig::default(), true);
+        assert!(p.toggle_deband().unwrap());
+        assert!(p.toggle_hflip().unwrap());
+        assert_eq!(p.cycle_tone_mapping().unwrap(), ToneMapping::Bt2446a);
+        assert_eq!(p.cycle_audio_channels().unwrap(), AudioChannels::Stereo);
+        assert!(!p.toggle_sub_visibility().unwrap());
+        assert!(!p.toggle_pitch_correction().unwrap());
     }
 }

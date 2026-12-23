@@ -1,5 +1,6 @@
 use crate::controls::{
-    AspectRatio, AudioEqPreset, ChapterInfo, HwdecMode, ScreenshotMode, SubtitleStyle, VideoColor,
+    AspectRatio, AudioChannels, AudioEqPreset, ChapterInfo, HwdecMode, ScreenshotMode,
+    SubtitleStyle, ToneMapping, VideoColor,
 };
 use crate::error::Result;
 use crate::media::{classify_source, display_title, MediaKind, TrackInfo, TrackKind};
@@ -58,6 +59,27 @@ pub trait PlaybackBackend: Send {
         Ok(())
     }
     fn set_deinterlace(&mut self, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+    fn set_deband(&mut self, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+    fn set_tone_mapping(&mut self, _tm: ToneMapping) -> Result<()> {
+        Ok(())
+    }
+    fn set_video_flip(&mut self, _hflip: bool, _vflip: bool) -> Result<()> {
+        Ok(())
+    }
+    fn set_audio_channels(&mut self, _ch: AudioChannels) -> Result<()> {
+        Ok(())
+    }
+    fn set_pitch_correction(&mut self, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+    fn add_audio_file(&mut self, _path: &str) -> Result<()> {
+        Ok(())
+    }
+    fn send_raw_command(&mut self, _args: &[&str]) -> Result<()> {
         Ok(())
     }
     fn set_ab_loop(&mut self, _a: Option<f64>, _b: Option<f64>) -> Result<()> {

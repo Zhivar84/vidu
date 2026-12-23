@@ -37,7 +37,16 @@ enum ProAction {
     AudioDelayDown,
     AudioDelayUp,
     Rotate,
+    HFlip,
     Deinterlace,
+    Deband,
+    ToneMapping,
+    AudioChannels,
+    PitchCorrection,
+    SubVisibility,
+    BrightnessUp,
+    ContrastUp,
+    SaturationUp,
     AlwaysOnTop,
     AbLoop,
     SleepTimer,
@@ -425,13 +434,31 @@ impl ViduApp {
                     };
                 }
                 "v" => {
-                    if let Ok(a) = self.player.cycle_aspect_ratio() {
+                    if shift {
+                        if let Ok(vis) = self.player.toggle_sub_visibility() {
+                            self.show_toast(if vis { "نمایش زیرنویس: روشن" } else { "نمایش زیرنویس: مخفی" });
+                        }
+                    } else if let Ok(a) = self.player.cycle_aspect_ratio() {
                         self.show_toast(format!("نسبت تصویر: {}", a.label_fa()));
                     }
                 }
                 "h" => {
-                    if let Ok(h) = self.player.cycle_hwdec_mode() {
+                    if shift {
+                        if let Ok(f) = self.player.toggle_hflip() {
+                            self.show_toast(if f { "آینه افقی: روشن" } else { "آینه افقی: خاموش" });
+                        }
+                    } else if let Ok(h) = self.player.cycle_hwdec_mode() {
                         self.show_toast(format!("دیکدر: {}", h.label_fa()));
+                    }
+                }
+                "c" => {
+                    if let Ok(tm) = self.player.cycle_tone_mapping() {
+                        self.show_toast(format!("Tone-mapping HDR: {}", tm.label_fa()));
+                    }
+                }
+                "n" => {
+                    if let Ok(on) = self.player.toggle_deband() {
+                        self.show_toast(if on { "Deband: فعال" } else { "Deband: خاموش" });
                     }
                 }
                 "g" => {
@@ -616,6 +643,11 @@ impl ViduApp {
                     self.show_toast(format!("چرخش تصویر: {deg}°"));
                 }
             }
+            ProAction::HFlip => {
+                if let Ok(f) = self.player.toggle_hflip() {
+                    self.show_toast(if f { "آینه افقی: روشن" } else { "آینه افقی: خاموش" });
+                }
+            }
             ProAction::Deinterlace => {
                 if let Ok(on) = self.player.toggle_deinterlace() {
                     self.show_toast(if on {
@@ -623,6 +655,46 @@ impl ViduApp {
                     } else {
                         "Deinterlace: خاموش"
                     });
+                }
+            }
+            ProAction::Deband => {
+                if let Ok(on) = self.player.toggle_deband() {
+                    self.show_toast(if on { "Deband: فعال" } else { "Deband: خاموش" });
+                }
+            }
+            ProAction::ToneMapping => {
+                if let Ok(tm) = self.player.cycle_tone_mapping() {
+                    self.show_toast(format!("HDR Tone-map: {}", tm.label_fa()));
+                }
+            }
+            ProAction::AudioChannels => {
+                if let Ok(ch) = self.player.cycle_audio_channels() {
+                    self.show_toast(format!("کانال صدا: {}", ch.label_fa()));
+                }
+            }
+            ProAction::PitchCorrection => {
+                if let Ok(on) = self.player.toggle_pitch_correction() {
+                    self.show_toast(if on { "تصحیح زیر و بمی صدا: روشن" } else { "تصحیح زیر و بمی صدا: خاموش" });
+                }
+            }
+            ProAction::SubVisibility => {
+                if let Ok(vis) = self.player.toggle_sub_visibility() {
+                    self.show_toast(if vis { "نمایش زیرنویس: روشن" } else { "نمایش زیرنویس: مخفی" });
+                }
+            }
+            ProAction::BrightnessUp => {
+                if let Ok(b) = self.player.adjust_brightness(5) {
+                    self.show_toast(format!("روشنایی: {b:+}"));
+                }
+            }
+            ProAction::ContrastUp => {
+                if let Ok(c) = self.player.adjust_contrast(5) {
+                    self.show_toast(format!("کنتراست: {c:+}"));
+                }
+            }
+            ProAction::SaturationUp => {
+                if let Ok(s) = self.player.adjust_saturation(5) {
+                    self.show_toast(format!("اشباع رنگ: {s:+}"));
                 }
             }
             ProAction::AlwaysOnTop => {
@@ -854,31 +926,32 @@ impl ViduApp {
         let header_h = if hud_visible { HEADER_HEIGHT } else { 0.0 };
         let ctrl_h = if hud_visible { CONTROLS_HEIGHT } else { 0.0 };
 
+        // RTL (راست‌چین) layout: playlist drawer docked on the LEFT, brand anchored on the RIGHT.
         self.layout.header = Rect::new(0.0, 0.0, w, header_h);
         self.layout.controls = Rect::new(0.0, h - ctrl_h, w, ctrl_h);
         self.layout.drawer = Rect::new(
-            w - drawer_w,
+            0.0,
             header_h,
             drawer_w,
             (h - header_h - ctrl_h).max(0.0),
         );
         self.layout.stage = Rect::new(
-            0.0,
+            drawer_w,
             header_h,
             (w - drawer_w).max(0.0),
             (h - header_h - ctrl_h).max(0.0),
         );
 
-        // Header right-side action pills
+        // Header action pills anchored on the LEFT side (flowing right-to-left opposite the brand mark on the RIGHT).
         if hud_visible {
             let py = 10.0;
             let ph = 32.0;
-            self.layout.playlist_btn = Rect::new(w - 48.0, py, 34.0, ph);
-            self.layout.open_btn = Rect::new(w - 142.0, py, 86.0, ph);
-            self.layout.url_btn = Rect::new(w - 208.0, py, 58.0, ph);
-            self.layout.pro_btn = Rect::new(w - 274.0, py, 58.0, ph);
-            self.layout.audio_only_pill = Rect::new(w - 376.0, py, 94.0, ph);
-            self.layout.profile_pill = Rect::new(w - 508.0, py, 124.0, ph);
+            self.layout.playlist_btn = Rect::new(14.0, py, 34.0, ph);
+            self.layout.open_btn = Rect::new(56.0, py, 86.0, ph);
+            self.layout.url_btn = Rect::new(150.0, py, 58.0, ph);
+            self.layout.pro_btn = Rect::new(216.0, py, 58.0, ph);
+            self.layout.audio_only_pill = Rect::new(282.0, py, 94.0, ph);
+            self.layout.profile_pill = Rect::new(384.0, py, 124.0, ph);
 
             // Seekbar
             let pad = 24.0;
@@ -924,19 +997,19 @@ impl ViduApp {
             self.layout.speed_btn = Rect::default();
         }
 
-        // Drawer rows + clear button
+        // Drawer rows + clear button (RTL: clear button on LEFT of drawer header, remove `×` on LEFT of row)
         self.layout.drawer_items.clear();
         self.layout.playlist_clear_btn = Rect::default();
         if drawer_w > 0.0 {
             self.layout.playlist_clear_btn =
-                Rect::new(self.layout.drawer.right() - 74.0, self.layout.drawer.y + 8.0, 62.0, 26.0);
+                Rect::new(self.layout.drawer.x + 12.0, self.layout.drawer.y + 8.0, 66.0, 26.0);
             let mut iy = self.layout.drawer.y + 48.0;
             for idx in 0..self.player.playlist.len() {
                 if iy + 48.0 > self.layout.drawer.bottom() - 8.0 {
                     break;
                 }
                 let row = Rect::new(self.layout.drawer.x + 10.0, iy, drawer_w - 20.0, 44.0);
-                let rm = Rect::new(row.right() - 30.0, row.center_y() - 12.0, 24.0, 24.0);
+                let rm = Rect::new(row.x + 6.0, row.center_y() - 12.0, 24.0, 24.0);
                 self.layout.drawer_items.push((row, rm, idx));
                 iy += 48.0;
             }
@@ -957,35 +1030,45 @@ impl ViduApp {
                 (ProAction::Aspect, format!("نسبت تصویر: {}", s.aspect_ratio.label_fa()), s.aspect_ratio != vidu_core::AspectRatio::Auto),
                 (ProAction::Hwdec, format!("دیکدر: {}", s.hwdec_mode.label_en()), s.hwdec_mode != vidu_core::HwdecMode::Software),
                 (ProAction::AudioEq, format!("اکولایزر: {}", s.audio_eq.label_fa()), !matches!(s.audio_eq, vidu_core::AudioEqPreset::Off)),
+                (ProAction::AudioChannels, format!("کانال صدا: {}", s.audio_channels.label_fa()), s.audio_channels != vidu_core::AudioChannels::Auto),
+                (ProAction::PitchCorrection, format!("تصحیح صدا: {}", if s.pitch_correction { "روشن" } else { "خاموش" }), s.pitch_correction),
                 (ProAction::AbLoop, if s.ab_loop.is_active() { "حلقه A–B: فعال".into() } else { "حلقه A–B: ثبت/تغییر".into() }, s.ab_loop.a.is_some()),
-                (ProAction::SubScaleDown, format!("اندازه زیرنویس − ({:.1}x)", s.sub_style.scale), false),
-                (ProAction::SubScaleUp, format!("اندازه زیرنویس + ({:.1}x)", s.sub_style.scale), false),
+                (ProAction::SubVisibility, format!("نمایش زیرنویس: {}", if s.sub_style.visible { "روشن" } else { "مخفی" }), s.sub_style.visible),
+                (ProAction::SubScaleDown, format!("زیرنویس − ({:.1}x)", s.sub_style.scale), false),
+                (ProAction::SubScaleUp, format!("زیرنویس + ({:.1}x)", s.sub_style.scale), false),
                 (ProAction::SubDelayDown, format!("تاخیر زیرنویس −0.5s ({:+.1}s)", s.sub_style.delay_secs), s.sub_style.delay_secs.abs() > 0.05),
                 (ProAction::SubDelayUp, format!("تاخیر زیرنویس +0.5s ({:+.1}s)", s.sub_style.delay_secs), s.sub_style.delay_secs.abs() > 0.05),
                 (ProAction::AudioDelayDown, format!("تاخیر صدا −0.1s ({:+.1}s)", s.audio_delay_secs), s.audio_delay_secs.abs() > 0.05),
                 (ProAction::AudioDelayUp, format!("تاخیر صدا +0.1s ({:+.1}s)", s.audio_delay_secs), s.audio_delay_secs.abs() > 0.05),
-                (ProAction::Rotate, format!("چرخش تصویر: {}°", s.video_rotate), s.video_rotate != 0),
+                (ProAction::Rotate, format!("چرخش: {}°", s.video_rotate), s.video_rotate != 0),
+                (ProAction::HFlip, format!("آینه افقی: {}", if s.video_hflip { "روشن" } else { "خاموش" }), s.video_hflip),
                 (ProAction::Deinterlace, format!("Deinterlace: {}", if s.deinterlace { "روشن" } else { "خاموش" }), s.deinterlace),
+                (ProAction::Deband, format!("Deband: {}", if s.deband { "روشن" } else { "خاموش" }), s.deband),
+                (ProAction::ToneMapping, format!("HDR: {}", s.tone_mapping.label_fa()), s.tone_mapping != vidu_core::ToneMapping::Auto),
                 (ProAction::AlwaysOnTop, format!("همیشه رو: {}", if s.ontop { "روشن" } else { "خاموش" }), s.ontop),
                 (ProAction::SleepTimer, match s.sleep_remaining_secs { Some(rem) => format!("تایمر خواب: {}m", (rem + 59) / 60), None => "تایمر خواب: خاموش".into() }, s.sleep_remaining_secs.is_some()),
+                (ProAction::BrightnessUp, format!("روشنایی +5 ({:+})", s.video_color.brightness), s.video_color.brightness != 0),
+                (ProAction::ContrastUp, format!("کنتراست +5 ({:+})", s.video_color.contrast), s.video_color.contrast != 0),
+                (ProAction::SaturationUp, format!("اشباع +5 ({:+})", s.video_color.saturation), s.video_color.saturation != 0),
                 (ProAction::Screenshot, "اسکرین‌شات PNG (F12)".into(), false),
                 (ProAction::ResetColor, "بازنشانی رنگ و زوم".into(), false),
             ];
-            let cols = 2usize;
-            let rows = (entries.len() + 1) / cols;
-            let cell_w = 216.0;
-            let cell_h = 34.0;
+            let cols = 3usize;
+            let rows = (entries.len() + cols - 1) / cols;
+            let cell_w = 196.0;
+            let cell_h = 33.0;
             let gap = 8.0;
             let pw = cols as f32 * cell_w + (cols as f32 + 1.0) * gap;
-            let ph = rows as f32 * (cell_h + gap) + gap + 30.0;
-            let px = (self.layout.pro_btn.right() - pw * 0.5).clamp(12.0, (w - pw - 12.0).max(12.0));
+            let ph = rows as f32 * (cell_h + gap) + gap + 32.0;
+            let px = (self.layout.pro_btn.center_x() - pw * 0.5).clamp(12.0, (w - pw - 12.0).max(12.0));
             let py = header_h + 10.0;
             self.layout.popup_rect = Rect::new(px, py, pw, ph);
             for (idx, (act, label, active)) in entries.into_iter().enumerate() {
-                let col = (idx % cols) as f32;
+                // Fill columns right-to-left for authentic Persian flow
+                let col = (cols - 1 - (idx % cols)) as f32;
                 let row = (idx / cols) as f32;
                 let rx = px + gap + col * (cell_w + gap);
-                let ry = py + 30.0 + gap + row * (cell_h + gap);
+                let ry = py + 32.0 + gap + row * (cell_h + gap);
                 self.layout.pro_items.push((Rect::new(rx, ry, cell_w, cell_h), act, label, active));
             }
         } else if self.popup == ActivePopup::UrlInput {
@@ -1398,18 +1481,19 @@ fn draw_header(
     canvas.fill_rect(h, BG_PANEL, 0.98);
     canvas.fill_rect(Rect::new(0.0, h.bottom() - 1.0, h.w, 1.0), BORDER_SUBTLE, 1.0);
 
-    let logo = Rect::new(16.0, 12.0, 28.0, 28.0);
+    // Brand mark + engine status dot anchored on the RIGHT (RTL Persian header)
+    let logo = Rect::new(h.w - 44.0, 12.0, 28.0, 28.0);
     canvas.fill_round_rect_gradient(logo, 8.0, ACCENT_CYAN, ACCENT_BLUE, 1.0);
     canvas.icon_play(logo.center_x(), logo.center_y(), 12.0, BG_VOID);
 
-    text.draw_text(canvas, "Vidu", 52.0, 15.0, 60.0, 16.0, TEXT_PRIMARY, false);
+    text.draw_text_rtl(canvas, "Vidu", h.w - 112.0, 15.0, 60.0, 16.0, TEXT_PRIMARY);
 
     let engine_color = if player.is_real_engine() {
         ACCENT_GREEN
     } else {
         ACCENT_AMBER
     };
-    canvas.fill_circle(110.0, 26.0, 4.0, engine_color, 1.0);
+    canvas.fill_circle(h.w - 110.0, 26.0, 4.0, engine_color, 1.0);
     let title_str = if player.snapshot.title.is_empty() {
         if player.is_real_engine() {
             "libmpv آماده"
@@ -1419,16 +1503,16 @@ fn draw_header(
     } else {
         player.snapshot.title.as_str()
     };
-    let title_max = (layout.profile_pill.x - 134.0).max(40.0);
-    text.draw_text(
+    let title_left = layout.profile_pill.right() + 14.0;
+    let title_max = (h.w - 126.0 - title_left).max(40.0);
+    text.draw_text_rtl(
         canvas,
         title_str,
-        122.0,
+        title_left,
         17.0,
         title_max,
         13.0,
         TEXT_SECONDARY,
-        false,
     );
 
     // Memory profile pill
@@ -1573,17 +1657,17 @@ fn draw_drawer(
     }
     let d = layout.drawer;
     canvas.fill_rect(d, BG_PANEL, 0.96);
-    canvas.fill_rect(Rect::new(d.x, d.y, 1.0, d.h), BORDER_SUBTLE, 1.0);
+    // Border on the RIGHT edge of the left-docked RTL drawer
+    canvas.fill_rect(Rect::new(d.right() - 1.0, d.y, 1.0, d.h), BORDER_SUBTLE, 1.0);
 
-    text.draw_text(
+    text.draw_text_rtl(
         canvas,
         &format!("لیست پخش ({})", player.playlist.len()),
-        d.x + 16.0,
+        d.x + 86.0,
         d.y + 12.0,
-        d.w - 100.0,
+        d.w - 102.0,
         14.0,
         TEXT_PRIMARY,
-        false,
     );
 
     if !player.playlist.is_empty() {
@@ -1642,32 +1726,31 @@ fn draw_drawer(
         };
         canvas.fill_round_rect(*r, 10.0, bg, 1.0);
         if is_cur {
+            // RTL: active indicator bar on the RIGHT edge
             canvas.fill_round_rect(
-                Rect::new(r.x + 3.0, r.y + 9.0, 3.0, r.h - 18.0),
+                Rect::new(r.right() - 6.0, r.y + 9.0, 3.0, r.h - 18.0),
                 1.5,
                 ACCENT_CYAN,
                 1.0,
             );
         }
-        text.draw_text(
+        text.draw_text_rtl(
             canvas,
             &item.title,
-            r.x + 14.0,
+            r.x + 34.0,
             r.y + 6.0,
             r.w - 48.0,
             12.5,
             if is_cur { TEXT_PRIMARY } else { TEXT_SECONDARY },
-            false,
         );
-        text.draw_text(
+        text.draw_text_rtl(
             canvas,
             item.kind.label_fa(),
-            r.x + 14.0,
+            r.x + 34.0,
             r.y + 24.0,
             r.w - 48.0,
             11.0,
             if is_cur { ACCENT_CYAN } else { TEXT_MUTED },
-            false,
         );
         if is_hov {
             let rm_col = if hover == HitTarget::PlaylistRemove(*idx) {
@@ -1912,15 +1995,14 @@ fn draw_popup(
         let pr = layout.popup_rect;
         canvas.fill_round_rect(pr, 14.0, BG_PANEL, 0.98);
         canvas.stroke_round_rect(pr, 14.0, 1.2, BORDER_STRONG, 1.0);
-        text.draw_text(
+        text.draw_text_rtl(
             canvas,
-            "کنترل‌های پیشرفته (شبیه mpv — کلید E)",
-            pr.x + 12.0,
+            "کنترل‌های پیشرفته (همه قابلیت‌های mpv — کلید E)",
+            pr.x + 14.0,
             pr.y + 8.0,
-            pr.w - 24.0,
+            pr.w - 28.0,
             12.5,
             TEXT_PRIMARY,
-            false,
         );
         for (r, act, label, active) in &layout.pro_items {
             let hovered = hover == HitTarget::ProActionItem(*act);
@@ -1939,7 +2021,7 @@ fn draw_popup(
         );
         canvas.fill_round_rect(mr, 16.0, BG_PANEL, 0.99);
         canvas.stroke_round_rect(mr, 16.0, 1.2, BORDER_STRONG, 1.0);
-        text.draw_text(
+        text.draw_text_rtl(
             canvas,
             "باز کردن لینک استریم یا فایل شبکه (HLS / RTSP / HTTP / M3U8)",
             mr.x + 18.0,
@@ -1947,7 +2029,6 @@ fn draw_popup(
             mr.w - 36.0,
             13.5,
             TEXT_PRIMARY,
-            false,
         );
         let input = Rect::new(mr.x + 18.0, mr.y + 58.0, mr.w - 36.0, 40.0);
         canvas.fill_round_rect(input, 10.0, BG_STAGE, 1.0);
@@ -2015,7 +2096,7 @@ fn draw_popup(
             BG_PANEL_ALT
         };
         canvas.fill_round_rect(*r, 7.0, bg, 1.0);
-        text.draw_text(
+        text.draw_text_rtl(
             canvas,
             label,
             r.x + 10.0,
@@ -2023,7 +2104,6 @@ fn draw_popup(
             r.w - 20.0,
             12.5,
             if *selected { ACCENT_CYAN } else { TEXT_PRIMARY },
-            false,
         );
     }
 }
@@ -2047,29 +2127,41 @@ fn draw_stats_overlay(
             s.hwdec_active.as_deref().unwrap_or(s.hwdec_mode.label_en())
         ),
         format!(
-            "Aspect: {} | Rotate: {}° | Zoom: {:+.1} | DI: {}",
+            "Aspect: {} | Rot: {}° | Flip: {} | DI: {} | Deband: {}",
             s.aspect_ratio.label_en(),
             s.video_rotate,
-            s.video_zoom,
-            if s.deinterlace { "on" } else { "off" }
+            if s.video_hflip { "H" } else { "-" },
+            if s.deinterlace { "on" } else { "off" },
+            if s.deband { "on" } else { "off" }
         ),
         format!(
-            "Audio: {} | EQ: {} | Delay: {:+.1}s | Vol: {:.0}%",
+            "HDR: {} | Color B/C/S: {}/{}/{} | Zoom: {:+.1}",
+            s.tone_mapping.mpv_value(),
+            s.video_color.brightness,
+            s.video_color.contrast,
+            s.video_color.saturation,
+            s.video_zoom
+        ),
+        format!(
+            "Audio: {} | Ch: {} | EQ: {} | Delay: {:+.1}s | Vol: {:.0}%",
             s.audio_codec.as_deref().unwrap_or("-"),
+            s.audio_channels.mpv_value(),
             s.audio_eq.label_en(),
             s.audio_delay_secs,
             s.volume
         ),
         format!(
-            "Subs: scale {:.1}x | delay {:+.1}s | chapters: {}",
+            "Subs: {} | {:.1}x | delay {:+.1}s | chapters: {}",
+            if s.sub_style.visible { "on" } else { "hidden" },
             s.sub_style.scale,
             s.sub_style.delay_secs,
             s.chapters.len()
         ),
     ];
-    let pw = 360.0_f32.min((layout.stage.w - 24.0).max(220.0));
+    let pw = 390.0_f32.min((layout.stage.w - 24.0).max(220.0));
     let ph = 26.0 + lines.len() as f32 * 20.0;
-    let r = Rect::new(layout.stage.x + 14.0, layout.stage.y + 14.0, pw, ph);
+    // Anchor stats card top-RIGHT inside stage (RTL layout)
+    let r = Rect::new(layout.stage.right() - pw - 14.0, layout.stage.y + 14.0, pw, ph);
     canvas.fill_round_rect(r, 12.0, BG_VOID, 0.86);
     canvas.stroke_round_rect(r, 12.0, 1.0, ACCENT_CYAN, 0.55);
     for (i, line) in lines.iter().enumerate() {

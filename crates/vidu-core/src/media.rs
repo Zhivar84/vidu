@@ -204,6 +204,57 @@ pub fn discover_sibling_subtitles(video_path: &Path) -> Vec<std::path::PathBuf> 
     matches.into_iter().map(|(_, p)| p).collect()
 }
 
+/// Discovers external dubbed/music audio files matching a local video's stem.
+pub fn discover_sibling_audio(video_path: &Path) -> Vec<std::path::PathBuf> {
+    let (Some(parent), Some(stem)) = (
+        video_path.parent(),
+        video_path.file_stem().and_then(|s| s.to_str()),
+    ) else {
+        return Vec::new();
+    };
+    if stem.is_empty() || !parent.is_dir() {
+        return Vec::new();
+    }
+    let stem_lower = stem.to_ascii_lowercase();
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() || path == video_path {
+            continue;
+        }
+        let Some(ext) = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+        else {
+            continue;
+        };
+        if !AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+            continue;
+        }
+        let Some(aud_stem) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+        else {
+            continue;
+        };
+        if aud_stem == stem_lower
+            || aud_stem.starts_with(&format!("{stem_lower}."))
+            || aud_stem.starts_with(&format!("{stem_lower}_"))
+            || aud_stem.starts_with(&format!("{stem_lower}-"))
+        {
+            found.push(path);
+        }
+    }
+    found.sort();
+    found
+}
+
 fn extension_from_str(s: &str) -> Option<String> {
     Path::new(s)
         .extension()

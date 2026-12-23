@@ -98,6 +98,12 @@ int32_t vidu_next_chapter(ViduHandle *handle);
 int32_t vidu_prev_chapter(ViduHandle *handle);
 int32_t vidu_set_sleep_timer_minutes(ViduHandle *handle, uint64_t minutes);
 int32_t vidu_screenshot(ViduHandle *handle, int32_t include_subtitles);
+int32_t vidu_toggle_deband(ViduHandle *handle);
+int32_t vidu_toggle_hflip(ViduHandle *handle);
+int32_t vidu_cycle_tone_mapping(ViduHandle *handle);
+int32_t vidu_toggle_sub_visibility(ViduHandle *handle);
+int32_t vidu_cycle_audio_channels(ViduHandle *handle);
+int32_t vidu_toggle_pitch_correction(ViduHandle *handle);
 
 /* Drains backend events and fills out_snapshot. Call on UI tick (~30-60 Hz or on event). */
 int32_t vidu_poll_snapshot(ViduHandle *handle, ViduSnapshot *out_snapshot);

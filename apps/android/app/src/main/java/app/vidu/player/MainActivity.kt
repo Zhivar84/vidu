@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -43,15 +45,17 @@ class MainActivity : ComponentActivity() {
                     secondary = Color(0xFF6D8BFF),
                 )
             ) {
-                ViduMobileScreen(
-                    onSurfaceChanged = { surface ->
-                        if (handle != 0L) ViduBridge.setVideoSurface(handle, surface)
-                    },
-                    onTogglePlay = { if (handle != 0L) ViduBridge.playPause(handle) },
-                    onSeekDelta = { delta -> if (handle != 0L) ViduBridge.seekRelative(handle, delta) },
-                    onSelectProfile = { p -> if (handle != 0L) ViduBridge.setProfile(handle, p) },
-                    onToggleAudioOnly = { ao -> if (handle != 0L) ViduBridge.setAudioOnly(handle, ao) },
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    ViduMobileScreen(
+                        onSurfaceChanged = { surface ->
+                            if (handle != 0L) ViduBridge.setVideoSurface(handle, surface)
+                        },
+                        onTogglePlay = { if (handle != 0L) ViduBridge.playPause(handle) },
+                        onSeekDelta = { delta -> if (handle != 0L) ViduBridge.seekRelative(handle, delta) },
+                        onSelectProfile = { p -> if (handle != 0L) ViduBridge.setProfile(handle, p) },
+                        onToggleAudioOnly = { ao -> if (handle != 0L) ViduBridge.setAudioOnly(handle, ao) },
+                    )
+                }
             }
         }
     }

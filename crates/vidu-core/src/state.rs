@@ -1,4 +1,7 @@
-use crate::controls::{AbLoop, AspectRatio, AudioEqPreset, ChapterInfo, HwdecMode, SubtitleStyle, VideoColor};
+use crate::controls::{
+    AbLoop, AspectRatio, AudioChannels, AudioEqPreset, ChapterInfo, HwdecMode, SubtitleStyle,
+    ToneMapping, VideoColor,
+};
 use crate::media::{MediaKind, TrackInfo};
 use crate::profile::MemoryProfile;
 use serde::{Deserialize, Serialize};
@@ -57,9 +60,15 @@ pub struct PlayerSnapshot {
     pub video_color: VideoColor,
     pub video_zoom: f64,
     pub video_rotate: i32,
+    pub video_hflip: bool,
+    pub video_vflip: bool,
     pub deinterlace: bool,
+    pub deband: bool,
+    pub tone_mapping: ToneMapping,
     pub ontop: bool,
     pub audio_eq: AudioEqPreset,
+    pub audio_channels: AudioChannels,
+    pub pitch_correction: bool,
     pub audio_delay_secs: f64,
     pub sub_style: SubtitleStyle,
     pub ab_loop: AbLoop,
@@ -101,9 +110,15 @@ impl Default for PlayerSnapshot {
             video_color: VideoColor::default(),
             video_zoom: 0.0,
             video_rotate: 0,
+            video_hflip: false,
+            video_vflip: false,
             deinterlace: false,
+            deband: false,
+            tone_mapping: ToneMapping::Auto,
             ontop: false,
             audio_eq: AudioEqPreset::Off,
+            audio_channels: AudioChannels::Auto,
+            pitch_correction: true,
             audio_delay_secs: 0.0,
             sub_style: SubtitleStyle::default(),
             ab_loop: AbLoop::default(),

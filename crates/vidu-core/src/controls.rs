@@ -146,6 +146,86 @@ impl ScreenshotMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ToneMapping {
+    #[default]
+    Auto,
+    Bt2446a,
+    Hable,
+    Mobius,
+    Reinhard,
+    Clip,
+}
+
+impl ToneMapping {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Bt2446a,
+            Self::Bt2446a => Self::Hable,
+            Self::Hable => Self::Mobius,
+            Self::Mobius => Self::Reinhard,
+            Self::Reinhard => Self::Clip,
+            Self::Clip => Self::Auto,
+        }
+    }
+
+    pub fn mpv_value(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Bt2446a => "bt.2446a",
+            Self::Hable => "hable",
+            Self::Mobius => "mobius",
+            Self::Reinhard => "reinhard",
+            Self::Clip => "clip",
+        }
+    }
+
+    pub fn label_fa(self) -> &'static str {
+        match self {
+            Self::Auto => "خودکار",
+            Self::Bt2446a => "BT.2446a",
+            Self::Hable => "Hable",
+            Self::Mobius => "Mobius",
+            Self::Reinhard => "Reinhard",
+            Self::Clip => "Clip",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AudioChannels {
+    #[default]
+    Auto,
+    Stereo,
+    Mono,
+}
+
+impl AudioChannels {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Stereo,
+            Self::Stereo => Self::Mono,
+            Self::Mono => Self::Auto,
+        }
+    }
+
+    pub fn mpv_value(self) -> &'static str {
+        match self {
+            Self::Auto => "auto-safe",
+            Self::Stereo => "stereo",
+            Self::Mono => "mono",
+        }
+    }
+
+    pub fn label_fa(self) -> &'static str {
+        match self {
+            Self::Auto => "خودکار",
+            Self::Stereo => "استریو",
+            Self::Mono => "مونو",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub enum AudioEqPreset {
     #[default]
@@ -273,6 +353,7 @@ impl VideoColor {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubtitleStyle {
+    pub visible: bool,
     pub scale: f64,
     pub delay_secs: f64,
     pub pos: i32,
@@ -284,6 +365,7 @@ pub struct SubtitleStyle {
 impl Default for SubtitleStyle {
     fn default() -> Self {
         Self {
+            visible: true,
             scale: 1.0,
             delay_secs: 0.0,
             pos: 96,
@@ -430,4 +512,24 @@ pub fn parse_mpv_conf(content: &str) -> Vec<(String, String)> {
 pub fn load_mpv_conf(path: &Path) -> std::io::Result<Vec<(String, String)>> {
     let text = std::fs::read_to_string(path)?;
     Ok(parse_mpv_conf(&text))
+}
+
+/// Parses classic `input.conf` lines into `(key, command)` pairs.
+pub fn parse_input_conf(content: &str) -> Vec<(String, String)> {
+    let mut bindings = Vec::new();
+    for raw in content.lines() {
+        let trimmed = raw.trim().trim_start_matches('\u{feff}');
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let Some(key) = parts.next() else { continue };
+        let Some(cmd) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if !key.is_empty() {
+            bindings.push((key.to_string(), cmd.to_string()));
+        }
+    }
+    bindings
 }

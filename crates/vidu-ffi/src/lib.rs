@@ -389,6 +389,36 @@ pub extern "C" fn vidu_screenshot(handle: *mut ViduHandle, include_subtitles: i3
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn vidu_toggle_deband(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.toggle_deband().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_toggle_hflip(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.toggle_hflip().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_cycle_tone_mapping(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.cycle_tone_mapping().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_toggle_sub_visibility(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.toggle_sub_visibility().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_cycle_audio_channels(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.cycle_audio_channels().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_toggle_pitch_correction(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.toggle_pitch_correction().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn vidu_poll_snapshot(
     handle: *mut ViduHandle,
     out_snapshot: *mut ViduSnapshot,

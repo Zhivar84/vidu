@@ -9,7 +9,8 @@
 
 use crate::backend::PlaybackBackend;
 use crate::controls::{
-    AspectRatio, AudioEqPreset, ChapterInfo, HwdecMode, ScreenshotMode, SubtitleStyle, VideoColor,
+    AspectRatio, AudioChannels, AudioEqPreset, ChapterInfo, HwdecMode, ScreenshotMode,
+    SubtitleStyle, ToneMapping, VideoColor,
 };
 use crate::error::{Result, ViduError};
 use crate::media::{classify_source, display_title, TrackInfo, TrackKind};
@@ -532,6 +533,7 @@ impl PlaybackBackend for MpvBackend {
     }
 
     fn set_subtitle_style(&mut self, style: &SubtitleStyle) -> Result<()> {
+        let _ = self.set_prop("sub-visibility", if style.visible { "yes" } else { "no" });
         let _ = self.set_prop("sub-scale", &format!("{:.2}", style.scale.clamp(0.4, 3.0)));
         let _ = self.set_prop(
             "sub-delay",
@@ -571,6 +573,41 @@ impl PlaybackBackend for MpvBackend {
 
     fn set_deinterlace(&mut self, enabled: bool) -> Result<()> {
         self.set_prop("deinterlace", if enabled { "yes" } else { "no" })
+    }
+
+    fn set_deband(&mut self, enabled: bool) -> Result<()> {
+        self.set_prop("deband", if enabled { "yes" } else { "no" })
+    }
+
+    fn set_tone_mapping(&mut self, tm: ToneMapping) -> Result<()> {
+        self.set_prop("tone-mapping", tm.mpv_value())
+    }
+
+    fn set_video_flip(&mut self, hflip: bool, vflip: bool) -> Result<()> {
+        let mut filters = Vec::new();
+        if hflip {
+            filters.push("hflip");
+        }
+        if vflip {
+            filters.push("vflip");
+        }
+        self.set_prop("vf", &filters.join(","))
+    }
+
+    fn set_audio_channels(&mut self, ch: AudioChannels) -> Result<()> {
+        self.set_prop("audio-channels", ch.mpv_value())
+    }
+
+    fn set_pitch_correction(&mut self, enabled: bool) -> Result<()> {
+        self.set_prop("audio-pitch-correction", if enabled { "yes" } else { "no" })
+    }
+
+    fn add_audio_file(&mut self, path: &str) -> Result<()> {
+        self.run_command(&["audio-add", path, "auto"])
+    }
+
+    fn send_raw_command(&mut self, args: &[&str]) -> Result<()> {
+        self.run_command(args)
     }
 
     fn set_ab_loop(&mut self, a: Option<f64>, b: Option<f64>) -> Result<()> {

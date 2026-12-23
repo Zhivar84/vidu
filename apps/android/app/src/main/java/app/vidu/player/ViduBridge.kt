@@ -10,6 +10,12 @@ import android.view.Surface
  */
 object ViduBridge {
     init {
+        // Ensure bundled libmpv.so is registered with Android's linker before vidu-core opens it.
+        try {
+            System.loadLibrary("mpv")
+        } catch (_: UnsatisfiedLinkError) {
+            // Falls back cleanly to preview mode when libmpv.so is absent.
+        }
         System.loadLibrary("vidu_ffi")
         System.loadLibrary("vidu_jni")
     }
