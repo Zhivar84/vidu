@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/vidu-core",
+    "crates/vidu-updater",
     "crates/vidu-ffi",
     "crates/vidu-cli",
     "crates/vidu-desktop",
@@ -26,6 +27,7 @@ thiserror = "2.0.21"
 toml = "1.1.8"
 tracing = "0.1.44"
 vidu-core = { path = "crates/vidu-core", default-features = false }
+vidu-updater = { path = "crates/vidu-updater" }
 
 # Balanced low-RAM, compact, high-performance release profile
 [profile.release]

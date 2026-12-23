@@ -38,6 +38,11 @@ pub struct ViduConfig {
     pub recent_items: Vec<String>,
     /// Bounded `(source, position_secs)` map for mpv-style resume playback.
     pub resume_positions: Vec<(String, f64)>,
+    /// Auto-updater settings (persisted in `config.toml` for both installed & portable modes).
+    pub auto_check_updates: bool,
+    pub ignored_update_version: Option<String>,
+    pub last_update_check_unix: Option<i64>,
+    pub last_known_latest_version: Option<String>,
 }
 
 impl Default for ViduConfig {
@@ -57,6 +62,10 @@ impl Default for ViduConfig {
             max_recent_items: 25,
             recent_items: Vec::new(),
             resume_positions: Vec::new(),
+            auto_check_updates: true,
+            ignored_update_version: None,
+            last_update_check_unix: None,
+            last_known_latest_version: None,
         }
     }
 }

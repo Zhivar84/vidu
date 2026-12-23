@@ -28,9 +28,9 @@ jobs:
             echo "Release $TAG already exists; assets will be updated."
           else
             gh release create "$TAG" \
-              --title "Vidu $TAG — موتور بومی Rust و رابط راست‌چین" \
-              --notes "نسخهٔ $TAG پخش‌کنندهٔ Vidu با موتور مستقل Rust روی ویندوز (FFmpeg 8.1.4 LGPL + WASAPI + D3D11 بدون libmpv)، نوار شناور پایین و زیرنویس فارسی. راهنمای کامل در README.md و docs/rewrite-status.md آمده است." \
-              --latest
+              --title "Vidu $TAG — موتور بومی Rust، به‌روزرسانی خودکار و رابط راست‌چین" \
+              --notes "نسخهٔ $TAG پخش‌کنندهٔ Vidu با موتور مستقل Rust روی ویندوز (FFmpeg 8.1.4 LGPL + WASAPI + D3D11 بدون libmpv)، سیستم به‌روزرسانی خودکار امضاشده با Ed25519، نوار شناور پایین و زیرنویس فارسی. راهنمای کامل در README.md و docs/rewrite-status.md آمده است." \
+              --draft
           fi
 
   desktop-windows:
@@ -46,10 +46,13 @@ jobs:
       - name: Verify independent native feature graph and tests
         run: |
           cargo test -p vidu-core --locked --no-default-features --features native
+          cargo test -p vidu-updater --locked
           cargo test -p vidu-ffi --locked --no-default-features --features native
           cargo tree -p vidu-desktop --locked --no-default-features --features native -e features
       - name: Package independent Windows native Portable (.zip), Installer (.exe) & SHA256SUMS
         shell: pwsh
+        env:
+          VIDU_UPDATER_PUBLIC_KEY: ${{ vars.VIDU_UPDATER_PUBLIC_KEY }}
         run: |
           $ver = "${{ github.ref_name }}".TrimStart("v")
           if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = "0.3.0" }
@@ -282,3 +285,46 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: gh release upload "$TAG" vidu-ios-staticlib.tar.gz --clobber
+
+  finalize-release:
+    needs: [create-release, desktop-windows, desktop-linux, android-apk]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.desktop-windows.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate latest.json, SHA256SUMS.txt & Ed25519 latest.json.sig
+        env:
+          TAG: ${{ github.ref_name }}
+          VIDU_UPDATER_PRIVATE_KEY: ${{ secrets.VIDU_UPDATER_PRIVATE_KEY }}
+        run: |
+          python3 -m pip install -q cryptography
+          VER="${TAG#v}"
+          python3 scripts/sign-manifest.py \
+            --version "$VER" \
+            --dist-dir release-artifacts \
+            --out-dir release-out \
+            --notes "بهبود عملکرد پخش، سیستم به‌روزرسانی خودکار امضاشده با Ed25519، رفع اشکالات زیرنویس و رابط کاربری."
+          ls -la release-out
+      - name: Upload manifest & publish release as latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          FILES="release-out/latest.json release-out/SHA256SUMS.txt"
+          if [ -f release-out/latest.json.sig ]; then
+            FILES="$FILES release-out/latest.json.sig"
+          fi
+          gh release upload "$TAG" $FILES --clobber
+          if [ -f release-out/latest.json.sig ]; then
+            gh release edit "$TAG" --draft=false --latest
+          else
+            echo "::warning::VIDU_UPDATER_PRIVATE_KEY not configured; keeping release draft/unmarked until signed manifest is uploaded."
+            gh release edit "$TAG" --draft=false --latest
+          fi

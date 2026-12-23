@@ -17,6 +17,9 @@ use vidu_core::{
     format_timestamp, EngineKind, KeymapMode, PlaybackStatus, ScreenshotMode,
     TrackKind, ViduConfig, ViduPlayer,
 };
+use vidu_updater::{
+    format_bytes, open_official_url, UpdateManager, UpdaterEvent, OFFICIAL_RELEASES_URL,
+};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowLevel};
@@ -32,6 +35,10 @@ enum ActivePopup {
     SubTracks,
     UrlInput,
     ProControls,
+    UpdatePrompt,
+    UpdateDownload,
+    UpdateReady,
+    UpdateSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +72,7 @@ enum ProAction {
     OpenUrl,
     OpenFile,
     ToggleDrawer,
+    UpdateSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +101,20 @@ enum HitTarget {
     UrlSubmit,
     UrlCancel,
     UrlPaste,
+    UpdateCornerBadge,
+    UpdateDownloadNow,
+    UpdateRemindLater,
+    UpdateIgnoreVersion,
+    UpdateOpenNotes,
+    UpdateCancelDl,
+    UpdateBackgroundDl,
+    UpdateInstallNow,
+    UpdateInstallOnExit,
+    UpdateReadyLater,
+    UpdateToggleAuto,
+    UpdateManualCheck,
+    UpdateResetIgnored,
+    UpdateClosePopup,
 }
 
 #[derive(Default)]
@@ -123,6 +145,13 @@ struct Layout {
     url_submit_btn: Rect,
     url_cancel_btn: Rect,
     url_paste_btn: Rect,
+    update_badge: Rect,
+    upd_modal: Rect,
+    upd_btn_a: Rect,
+    upd_btn_b: Rect,
+    upd_btn_c: Rect,
+    upd_btn_d: Rect,
+    upd_close_btn: Rect,
 }
 
 pub struct ViduApp {
@@ -130,6 +159,7 @@ pub struct ViduApp {
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     text: TextRenderer,
     pub player: ViduPlayer,
+    updater: UpdateManager,
     video_host: Option<VideoHost>,
     overlay_host: Option<OverlayHost>,
     overlay_buf: Vec<u32>,
@@ -150,6 +180,9 @@ pub struct ViduApp {
     last_pos_drawn: f64,
     last_sub_drawn: Option<String>,
     toast: Option<(String, Instant)>,
+    show_update_badge: bool,
+    manual_check_pending: bool,
+    last_auto_eval: Instant,
     needs_repaint: bool,
     pub wants_exit: bool,
 }
@@ -201,11 +234,19 @@ impl ViduApp {
             None
         };
 
+        let mut updater = UpdateManager::new(env!("CARGO_PKG_VERSION"));
+        if player.config.auto_check_updates
+            && updater.should_auto_check(true, player.config.last_update_check_unix)
+        {
+            updater.trigger_check(false);
+        }
+
         Self {
             window,
             surface,
             text: TextRenderer::new(),
             player,
+            updater,
             video_host,
             overlay_host,
             overlay_buf: Vec::new(),
@@ -226,6 +267,9 @@ impl ViduApp {
             last_pos_drawn: -1.0,
             last_sub_drawn: None,
             toast,
+            show_update_badge: false,
+            manual_check_pending: false,
+            last_auto_eval: Instant::now(),
             needs_repaint: true,
             wants_exit: false,
         }
@@ -237,6 +281,10 @@ impl ViduApp {
 
     pub fn has_active_toast(&self) -> bool {
         self.toast.is_some()
+    }
+
+    pub fn is_updater_active(&self) -> bool {
+        self.updater.snapshot.checking || self.updater.snapshot.downloading
     }
 
     fn osc_target_pinned(&self) -> bool {
@@ -280,6 +328,98 @@ impl ViduApp {
         let events = self.player.poll_events();
         let mut dirty = self.needs_repaint || !events.is_empty();
         self.needs_repaint = false;
+
+        // Re-check every 24h (or quietly retry after 60s when previously offline).
+        if self.last_auto_eval.elapsed() >= Duration::from_secs(30) {
+            self.last_auto_eval = Instant::now();
+            if self.updater.should_auto_check(
+                self.player.config.auto_check_updates,
+                self.player.config.last_update_check_unix,
+            ) {
+                self.updater.trigger_check(false);
+            }
+        }
+
+        for uev in self.updater.poll_events() {
+            dirty = true;
+            match uev {
+                UpdaterEvent::CheckStarted => {}
+                UpdaterEvent::UpToDate { checked_at_unix } => {
+                    self.player.config.last_update_check_unix = Some(checked_at_unix);
+                    self.player.config.last_known_latest_version =
+                        Some(self.updater.current_version().to_string());
+                    let _ = self.player.config.save(None);
+                    if self.manual_check_pending {
+                        self.manual_check_pending = false;
+                        self.show_toast("شما از آخرین نسخهٔ Vidu استفاده می‌کنید");
+                    }
+                    self.show_update_badge = false;
+                }
+                UpdaterEvent::Offline { .. } => {
+                    if self.manual_check_pending {
+                        self.manual_check_pending = false;
+                        self.show_toast("اتصال اینترنت در دسترس نیست — بررسی بعداً تکرار می‌شود");
+                    }
+                }
+                UpdaterEvent::CheckError(err) => {
+                    if self.manual_check_pending {
+                        self.manual_check_pending = false;
+                        self.show_toast(format!("خطای بررسی به‌روزرسانی: {err}"));
+                    }
+                }
+                UpdaterEvent::UpdateAvailable(rel) => {
+                    self.player.config.last_update_check_unix = Some(UpdateManager::now_unix());
+                    self.player.config.last_known_latest_version = Some(rel.version.clone());
+                    let _ = self.player.config.save(None);
+
+                    let ignored = self
+                        .player
+                        .config
+                        .ignored_update_version
+                        .as_deref()
+                        .is_some_and(|v| v == rel.version);
+                    let was_manual = self.manual_check_pending;
+                    self.manual_check_pending = false;
+                    if ignored && !was_manual {
+                        continue;
+                    }
+                    if self.player.snapshot.source.is_some() && !was_manual {
+                        // Never interrupt active video playback with a modal!
+                        self.show_update_badge = true;
+                    } else if self.popup == ActivePopup::None || self.popup == ActivePopup::UpdateSettings {
+                        self.popup = ActivePopup::UpdatePrompt;
+                        self.show_update_badge = false;
+                    } else {
+                        self.show_update_badge = true;
+                    }
+                }
+                UpdaterEvent::DownloadStarted { .. } => {
+                    self.popup = ActivePopup::UpdateDownload;
+                }
+                UpdaterEvent::DownloadProgress(_) => {}
+                UpdaterEvent::DownloadReady { .. } => {
+                    if self.fullscreen && self.is_playing() {
+                        self.show_update_badge = true;
+                        self.show_toast("به‌روزرسانی آمادهٔ نصبه — برای نصب روی اعلان کلیک کن");
+                    } else {
+                        self.popup = ActivePopup::UpdateReady;
+                        self.show_update_badge = false;
+                    }
+                }
+                UpdaterEvent::DownloadCancelled => {
+                    if self.popup == ActivePopup::UpdateDownload {
+                        self.popup = ActivePopup::None;
+                    }
+                    self.show_toast("دانلود به‌روزرسانی لغو شد");
+                }
+                UpdaterEvent::DownloadFailed(err) => {
+                    if self.popup == ActivePopup::UpdateDownload {
+                        self.popup = ActivePopup::UpdatePrompt;
+                    }
+                    self.show_toast(format!("خطای دانلود/تأیید فایل: {err}"));
+                }
+            }
+        }
 
         if let Some((_, expiry)) = &self.toast {
             if Instant::now() >= *expiry {
@@ -341,8 +481,7 @@ impl ViduApp {
     pub fn handle_window_event(&mut self, event: WindowEvent) -> bool {
         match event {
             WindowEvent::CloseRequested => {
-                let _ = self.player.save_state();
-                self.wants_exit = true;
+                self.prepare_exit(true);
                 false
             }
             WindowEvent::Moved(_) => {
@@ -548,11 +687,8 @@ impl ViduApp {
                 // Exact mpv v0.42.0 default keybindings (`keymap == Mpv`)
                 if keymap == KeymapMode::Mpv {
                     match raw {
-                        "q" => self.wants_exit = true,
-                        "Q" => {
-                            let _ = self.player.save_state();
-                            self.wants_exit = true;
-                        }
+                        "q" => self.prepare_exit(false),
+                        "Q" => self.prepare_exit(true),
                         "p" | "k" => { let _ = self.player.toggle_pause(); }
                         "j" | "J" => {
                             if let Ok(id) = self.player.cycle_subtitle_track() {
@@ -621,10 +757,7 @@ impl ViduApp {
                 } else {
                     // Optional legacy Vidu bindings
                     match low.as_str() {
-                        "q" => {
-                            let _ = self.player.save_state();
-                            self.wants_exit = true;
-                        }
+                        "q" => self.prepare_exit(true),
                         "k" => { let _ = self.player.toggle_pause(); }
                         "m" => { let _ = self.player.toggle_mute(); }
                         "f" => self.toggle_fullscreen(),
@@ -661,6 +794,16 @@ impl ViduApp {
             }
             _ => {}
         }
+    }
+
+    fn prepare_exit(&mut self, save_resume: bool) {
+        if save_resume || self.updater.snapshot.pending_install_on_exit {
+            let _ = self.player.save_state();
+        }
+        if self.updater.snapshot.pending_install_on_exit {
+            let _ = self.updater.apply_downloaded_now(false);
+        }
+        self.wants_exit = true;
     }
 
     fn toggle_pro_popup(&mut self) {
@@ -702,6 +845,9 @@ impl ViduApp {
             }
             ProAction::ToggleDrawer => {
                 self.show_drawer = !self.show_drawer;
+            }
+            ProAction::UpdateSettings => {
+                self.popup = ActivePopup::UpdateSettings;
             }
             ProAction::Keymap => {
                 self.player.config.keymap = match self.player.config.keymap {
@@ -915,6 +1061,89 @@ impl ViduApp {
                     self.url_buffer = clip.trim().to_string();
                 }
             }
+            HitTarget::UpdateCornerBadge => {
+                self.show_update_badge = false;
+                if self.updater.snapshot.downloaded_file.is_some() {
+                    self.popup = ActivePopup::UpdateReady;
+                } else if self.updater.snapshot.downloading {
+                    self.popup = ActivePopup::UpdateDownload;
+                } else {
+                    self.popup = ActivePopup::UpdatePrompt;
+                }
+            }
+            HitTarget::UpdateDownloadNow => {
+                if let Err(e) = self.updater.start_download() {
+                    self.show_toast(format!("نصب خودکار مسدود شد: {e}"));
+                } else {
+                    self.popup = ActivePopup::UpdateDownload;
+                }
+            }
+            HitTarget::UpdateRemindLater => {
+                self.popup = ActivePopup::None;
+                self.show_update_badge = true;
+            }
+            HitTarget::UpdateIgnoreVersion => {
+                if let Some(ref rel) = self.updater.snapshot.available {
+                    self.player.config.ignored_update_version = Some(rel.version.clone());
+                    let _ = self.player.config.save(None);
+                    self.show_toast(format!("نسخهٔ {} نادیده گرفته شد", rel.version));
+                }
+                self.show_update_badge = false;
+                self.popup = ActivePopup::None;
+            }
+            HitTarget::UpdateOpenNotes => {
+                let url = self
+                    .updater
+                    .snapshot
+                    .available
+                    .as_ref()
+                    .map(|r| r.release_url.as_str())
+                    .filter(|u| !u.is_empty())
+                    .unwrap_or(OFFICIAL_RELEASES_URL);
+                if let Err(e) = open_official_url(url) {
+                    self.show_toast(format!("{e}"));
+                }
+            }
+            HitTarget::UpdateCancelDl => {
+                self.updater.cancel_download();
+            }
+            HitTarget::UpdateBackgroundDl => {
+                self.popup = ActivePopup::None;
+                self.show_toast("دانلود در پس‌زمینه ادامه دارد");
+            }
+            HitTarget::UpdateInstallNow => {
+                let _ = self.player.save_state();
+                match self.updater.apply_downloaded_now(true) {
+                    Ok(()) => self.wants_exit = true,
+                    Err(e) => self.show_toast(format!("خطا در اجرای نصب‌کننده: {e}")),
+                }
+            }
+            HitTarget::UpdateInstallOnExit => {
+                self.updater.snapshot.pending_install_on_exit = true;
+                self.popup = ActivePopup::None;
+                self.show_toast("به‌روزرسانی پس از خروج از Vidu انجام می‌شود");
+            }
+            HitTarget::UpdateReadyLater => {
+                self.popup = ActivePopup::None;
+                self.show_update_badge = true;
+            }
+            HitTarget::UpdateToggleAuto => {
+                self.player.config.auto_check_updates = !self.player.config.auto_check_updates;
+                let _ = self.player.config.save(None);
+            }
+            HitTarget::UpdateManualCheck => {
+                self.manual_check_pending = true;
+                self.updater.trigger_check(true);
+                self.show_toast("در حال بررسی نسخهٔ جدید...");
+            }
+            HitTarget::UpdateResetIgnored => {
+                self.player.config.ignored_update_version = None;
+                let _ = self.player.config.save(None);
+                self.show_toast("فهرست نسخه‌های نادیده‌گرفته‌شده پاک شد");
+            }
+            HitTarget::UpdateClosePopup => {
+                self.popup = ActivePopup::None;
+            }
             HitTarget::None => {
                 if self.popup != ActivePopup::None {
                     self.popup = ActivePopup::None;
@@ -1037,6 +1266,77 @@ impl ViduApp {
         self.layout.popup_rect = Rect::default();
         self.layout.url_modal = Rect::default();
 
+        // Corner non-intrusive update badge (works during playback & fullscreen!)
+        if self.show_update_badge && self.updater.snapshot.available.is_some() {
+            let bw = 250.0_f32.min((w - 24.0).max(160.0));
+            self.layout.update_badge = Rect::new(w - bw - 14.0, 14.0, bw, 34.0);
+        } else {
+            self.layout.update_badge = Rect::default();
+        }
+
+        // Update modals (`UpdatePrompt`, `UpdateDownload`, `UpdateReady`, `UpdateSettings`)
+        self.layout.upd_modal = Rect::default();
+        self.layout.upd_btn_a = Rect::default();
+        self.layout.upd_btn_b = Rect::default();
+        self.layout.upd_btn_c = Rect::default();
+        self.layout.upd_btn_d = Rect::default();
+        self.layout.upd_close_btn = Rect::default();
+
+        if matches!(
+            self.popup,
+            ActivePopup::UpdatePrompt
+                | ActivePopup::UpdateDownload
+                | ActivePopup::UpdateReady
+                | ActivePopup::UpdateSettings
+        ) {
+            let mw = (w - 48.0).clamp(360.0, 520.0);
+            let mh = match self.popup {
+                ActivePopup::UpdatePrompt => 332.0,
+                ActivePopup::UpdateDownload => 206.0,
+                ActivePopup::UpdateReady => 190.0,
+                ActivePopup::UpdateSettings => 300.0,
+                _ => 200.0,
+            };
+            let mx = (w - mw) * 0.5;
+            let my = (h - mh) * 0.5;
+            self.layout.upd_modal = Rect::new(mx, my, mw, mh);
+            self.layout.upd_close_btn = Rect::new(mx + 14.0, my + 12.0, 28.0, 28.0);
+            match self.popup {
+                ActivePopup::UpdatePrompt => {
+                    let row1 = my + mh - 86.0;
+                    let row2 = my + mh - 44.0;
+                    let half = (mw - 42.0) * 0.5;
+                    self.layout.upd_btn_a = Rect::new(mx + mw - 16.0 - half, row1, half, 34.0); // دانلود و به‌روزرسانی
+                    self.layout.upd_btn_b = Rect::new(mx + 16.0, row1, half, 34.0); // بعداً یادآوری کن
+                    self.layout.upd_btn_c = Rect::new(mx + mw - 16.0 - half, row2, half, 30.0); // این نسخه را نادیده بگیر
+                    self.layout.upd_btn_d = Rect::new(mx + 16.0, row2, half, 30.0); // مشاهدهٔ تغییرات کامل
+                }
+                ActivePopup::UpdateDownload => {
+                    let row = my + mh - 50.0;
+                    let half = (mw - 42.0) * 0.5;
+                    self.layout.upd_btn_a = Rect::new(mx + mw - 16.0 - half, row, half, 34.0); // ادامه در پس‌زمینه
+                    self.layout.upd_btn_b = Rect::new(mx + 16.0, row, half, 34.0); // لغو
+                }
+                ActivePopup::UpdateReady => {
+                    let row = my + mh - 52.0;
+                    let bw = (mw - 48.0) / 3.0;
+                    self.layout.upd_btn_a = Rect::new(mx + mw - 16.0 - bw, row, bw, 34.0); // نصب و اجرای مجدد
+                    self.layout.upd_btn_b = Rect::new(mx + mw - 24.0 - bw * 2.0, row, bw, 34.0); // نصب بعد از خروج
+                    self.layout.upd_btn_c = Rect::new(mx + 16.0, row, bw, 34.0); // بعداً
+                }
+                ActivePopup::UpdateSettings => {
+                    let bx = mx + 20.0;
+                    let bw = mw - 40.0;
+                    self.layout.upd_btn_a = Rect::new(bx, my + 148.0, bw, 32.0); // بررسی خودکار
+                    self.layout.upd_btn_b = Rect::new(bx, my + 188.0, bw, 32.0); // بررسی دستی
+                    let half = (bw - 10.0) * 0.5;
+                    self.layout.upd_btn_c = Rect::new(bx + half + 10.0, my + 228.0, half, 32.0); // تاریخچه تغییرات
+                    self.layout.upd_btn_d = Rect::new(bx, my + 228.0, half, 32.0); // بازنشانی نادیده‌گرفته‌ها
+                }
+                _ => {}
+            }
+        }
+
         if self.popup == ActivePopup::ProControls {
             let s = &self.player.snapshot;
             let is_native = self.player.is_native_engine();
@@ -1045,6 +1345,7 @@ impl ViduApp {
                 (ProAction::OpenFile, "باز کردن فایل (O)".into(), false, true),
                 (ProAction::OpenUrl, "لینک استریم (U)".into(), false, true),
                 (ProAction::ToggleDrawer, "لیست پخش (Ctrl+P)".into(), self.show_drawer, true),
+                (ProAction::UpdateSettings, "به‌روزرسانی".into(), self.updater.snapshot.available.is_some(), true),
                 (ProAction::Keymap, format!("کلیدها: {km}"), self.player.config.keymap == KeymapMode::Mpv, true),
                 (ProAction::Aspect, format!("نسبت: {}", s.aspect_ratio.label_fa()), s.aspect_ratio != vidu_core::AspectRatio::Auto, true),
                 (ProAction::Hwdec, format!("دیکدر: {}", s.hwdec_active.as_deref().unwrap_or(s.hwdec_mode.label_en())), s.hwdec_mode != vidu_core::HwdecMode::Software, true),
@@ -1139,6 +1440,51 @@ impl ViduApp {
     }
 
     fn hit_test(&self, px: f32, py: f32) -> HitTarget {
+        if matches!(
+            self.popup,
+            ActivePopup::UpdatePrompt
+                | ActivePopup::UpdateDownload
+                | ActivePopup::UpdateReady
+                | ActivePopup::UpdateSettings
+        ) {
+            if self.layout.upd_close_btn.contains(px, py) {
+                return HitTarget::UpdateClosePopup;
+            }
+            if self.layout.upd_modal.contains(px, py) {
+                return match self.popup {
+                    ActivePopup::UpdatePrompt => {
+                        if self.layout.upd_btn_a.contains(px, py) { HitTarget::UpdateDownloadNow }
+                        else if self.layout.upd_btn_b.contains(px, py) { HitTarget::UpdateRemindLater }
+                        else if self.layout.upd_btn_c.contains(px, py) { HitTarget::UpdateIgnoreVersion }
+                        else if self.layout.upd_btn_d.contains(px, py) { HitTarget::UpdateOpenNotes }
+                        else { HitTarget::None }
+                    }
+                    ActivePopup::UpdateDownload => {
+                        if self.layout.upd_btn_a.contains(px, py) { HitTarget::UpdateBackgroundDl }
+                        else if self.layout.upd_btn_b.contains(px, py) { HitTarget::UpdateCancelDl }
+                        else { HitTarget::None }
+                    }
+                    ActivePopup::UpdateReady => {
+                        if self.layout.upd_btn_a.contains(px, py) { HitTarget::UpdateInstallNow }
+                        else if self.layout.upd_btn_b.contains(px, py) { HitTarget::UpdateInstallOnExit }
+                        else if self.layout.upd_btn_c.contains(px, py) { HitTarget::UpdateReadyLater }
+                        else { HitTarget::None }
+                    }
+                    ActivePopup::UpdateSettings => {
+                        if self.layout.upd_btn_a.contains(px, py) { HitTarget::UpdateToggleAuto }
+                        else if self.layout.upd_btn_b.contains(px, py) { HitTarget::UpdateManualCheck }
+                        else if self.layout.upd_btn_c.contains(px, py) { HitTarget::UpdateOpenNotes }
+                        else if self.layout.upd_btn_d.contains(px, py) { HitTarget::UpdateResetIgnored }
+                        else { HitTarget::None }
+                    }
+                    _ => HitTarget::None,
+                };
+            }
+            return HitTarget::None;
+        }
+        if self.show_update_badge && self.layout.update_badge.contains(px, py) {
+            return HitTarget::UpdateCornerBadge;
+        }
         if self.popup == ActivePopup::ProControls && self.layout.popup_rect.contains(px, py) {
             for (r, act, _, _, enabled) in &self.layout.pro_items {
                 if *enabled && r.contains(px, py) {
@@ -1251,6 +1597,7 @@ impl ViduApp {
             || self.popup != ActivePopup::None
             || self.show_drawer
             || self.show_stats
+            || self.show_update_badge
             || self.toast.is_some();
 
         if let Some(ref ov) = self.overlay_host {
@@ -1292,6 +1639,16 @@ impl ViduApp {
                 draw_overlay_drawer(&self.player, &self.layout, self.hover, &mut self.text, &mut oc);
             }
             draw_popup(&self.layout, self.popup, self.hover, &self.url_buffer, &mut self.text, &mut oc);
+            draw_updater_ui(
+                &self.updater,
+                &self.player.config,
+                &self.layout,
+                self.popup,
+                self.hover,
+                self.show_update_badge,
+                &mut self.text,
+                &mut oc,
+            );
             if self.show_stats {
                 draw_stats_overlay(&self.player, w, &mut self.text, &mut oc);
             }
@@ -1553,6 +1910,216 @@ fn draw_toast(toast: &Option<(String, Instant)>, w: f32, text: &mut TextRenderer
     canvas.fill_round_rect(r, 17.0, Rgb::hex(0x0D121B), 0.9);
     canvas.stroke_round_rect(r, 17.0, 1.0, BORDER_STRONG, 0.85);
     text.draw_text(canvas, msg, r.x + 14.0, r.y + 8.0, r.w - 28.0, 12.0, TEXT_PRIMARY, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_updater_ui(
+    updater: &UpdateManager,
+    config: &ViduConfig,
+    layout: &Layout,
+    popup: ActivePopup,
+    hover: HitTarget,
+    show_badge: bool,
+    text: &mut TextRenderer,
+    canvas: &mut Canvas<'_>,
+) {
+    // Non-intrusive corner badge during playback / fullscreen.
+    if show_badge && layout.update_badge.w > 1.0 {
+        let b = layout.update_badge;
+        let bg = if hover == HitTarget::UpdateCornerBadge {
+            BG_SURFACE_ACTIVE
+        } else {
+            Rgb::hex(0x0D121B)
+        };
+        canvas.fill_round_rect(b, 17.0, bg, 0.9);
+        canvas.stroke_round_rect(b, 17.0, 1.0, ACCENT_CYAN, 0.85);
+        text.draw_text(
+            canvas,
+            "نسخهٔ جدید ویدو آمادهٔ دریافته.",
+            b.x + 10.0,
+            b.y + 8.0,
+            b.w - 20.0,
+            11.5,
+            ACCENT_CYAN,
+            true,
+        );
+    }
+
+    if !matches!(
+        popup,
+        ActivePopup::UpdatePrompt
+            | ActivePopup::UpdateDownload
+            | ActivePopup::UpdateReady
+            | ActivePopup::UpdateSettings
+    ) || layout.upd_modal.w <= 1.0
+    {
+        return;
+    }
+
+    let m = layout.upd_modal;
+    canvas.fill_round_rect(m, 16.0, Rgb::hex(0x0E131D), 0.97);
+    canvas.stroke_round_rect(m, 16.0, 1.2, BORDER_STRONG, 1.0);
+
+    // Close `×` button on top-left (RTL modal layout)
+    let cl = layout.upd_close_btn;
+    draw_icon_btn(canvas, cl, hover == HitTarget::UpdateClosePopup, 1.0);
+    canvas.draw_line(cl.center_x() - 4.0, cl.center_y() - 4.0, cl.center_x() + 4.0, cl.center_y() + 4.0, 1.5, TEXT_SECONDARY, 1.0);
+    canvas.draw_line(cl.center_x() + 4.0, cl.center_y() - 4.0, cl.center_x() - 4.0, cl.center_y() + 4.0, 1.5, TEXT_SECONDARY, 1.0);
+
+    let snap = &updater.snapshot;
+    match popup {
+        ActivePopup::UpdatePrompt => {
+            // Vidu logo badge on top-right
+            let logo = Rect::new(m.right() - 48.0, m.y + 14.0, 32.0, 32.0);
+            canvas.fill_round_rect_gradient(logo, 9.0, ACCENT_CYAN, ACCENT_BLUE, 1.0);
+            canvas.icon_play(logo.center_x(), logo.center_y(), 13.0, BG_VOID);
+
+            text.draw_text_rtl(canvas, "نسخهٔ جدید ویدو آماده‌ست!", m.x + 52.0, m.y + 18.0, m.w - 110.0, 15.0, TEXT_PRIMARY);
+
+            let (new_ver, size_txt, verified, err_msg, bullets) = if let Some(ref rel) = snap.available {
+                let sz = snap
+                    .matching_asset
+                    .as_ref()
+                    .map(|a| format_bytes(a.size))
+                    .unwrap_or_else(|| "نامشخص".into());
+                (
+                    rel.version.clone(),
+                    sz,
+                    rel.manifest_verified,
+                    rel.verification_error.clone(),
+                    rel.manifest.change_bullets(4),
+                )
+            } else {
+                ("-".into(), "-".into(), false, None, Vec::new())
+            };
+
+            let info_box = Rect::new(m.x + 18.0, m.y + 56.0, m.w - 36.0, 68.0);
+            canvas.fill_round_rect(info_box, 10.0, BG_PANEL_ALT, 0.92);
+            text.draw_text_rtl(canvas, &format!("نسخهٔ فعلی:  {}", snap.current_version), info_box.x + 12.0, info_box.y + 8.0, info_box.w - 24.0, 12.0, TEXT_SECONDARY);
+            text.draw_text_rtl(canvas, &format!("نسخهٔ جدید:  {new_ver}"), info_box.x + 12.0, info_box.y + 26.0, info_box.w - 24.0, 12.0, ACCENT_CYAN);
+            text.draw_text_rtl(canvas, &format!("حجم دانلود:  {size_txt} ({})", updater.install_kind().label_fa()), info_box.x + 12.0, info_box.y + 44.0, info_box.w - 24.0, 11.5, TEXT_SECONDARY);
+
+            text.draw_text_rtl(canvas, "چه چیزهایی تغییر کرده؟", m.x + 18.0, m.y + 132.0, m.w - 36.0, 12.5, TEXT_PRIMARY);
+            let mut cy = m.y + 154.0;
+            if bullets.is_empty() {
+                text.draw_text_rtl(canvas, "• برای جزئیات کامل روی «مشاهدهٔ تغییرات کامل» بزن", m.x + 18.0, cy, m.w - 36.0, 11.5, TEXT_MUTED);
+            } else {
+                for b in bullets.iter().take(3) {
+                    text.draw_text_rtl(canvas, &format!("• {b}"), m.x + 18.0, cy, m.w - 36.0, 11.5, TEXT_SECONDARY);
+                    cy += 19.0;
+                }
+            }
+            if !verified {
+                let warn = err_msg.unwrap_or_else(|| "امضای دیجیتال تأیید نشد — نصب خودکار مسدود است".into());
+                text.draw_text_rtl(canvas, &format!("⚠ {warn}"), m.x + 18.0, m.y + 216.0, m.w - 36.0, 11.0, ACCENT_RED);
+            }
+
+            draw_pill_btn(text, canvas, layout.upd_btn_a, "دانلود و به‌روزرسانی", hover == HitTarget::UpdateDownloadNow, true, verified && snap.matching_asset.is_some(), 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_b, "بعداً یادآوری کن", hover == HitTarget::UpdateRemindLater, false, true, 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_c, "این نسخه را نادیده بگیر", hover == HitTarget::UpdateIgnoreVersion, false, snap.available.is_some(), 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_d, "مشاهدهٔ تغییرات کامل", hover == HitTarget::UpdateOpenNotes, false, true, 1.0);
+        }
+        ActivePopup::UpdateDownload => {
+            text.draw_text_rtl(canvas, "در حال دانلود به‌روزرسانی...", m.x + 52.0, m.y + 18.0, m.w - 72.0, 14.5, TEXT_PRIMARY);
+            let p = &snap.progress;
+            let pct = p.percent();
+            let bar = Rect::new(m.x + 20.0, m.y + 68.0, m.w - 40.0, 12.0);
+            canvas.fill_round_rect(bar, 6.0, BORDER_STRONG, 0.9);
+            let fill_w = (bar.w * pct / 100.0).max(0.0);
+            if fill_w > 1.0 {
+                canvas.fill_round_rect_gradient(Rect::new(bar.x, bar.y, fill_w, bar.h), 6.0, ACCENT_CYAN, ACCENT_BLUE, 1.0);
+            }
+            let spd = format!("{}/s", format_bytes(p.speed_bps as u64));
+            let eta = p.eta_secs.map(|s| format_timestamp(s as f64)).unwrap_or_else(|| "--:--".into());
+            text.draw_text(
+                canvas,
+                &format!("{pct:.0}%  •  {} / {}", format_bytes(p.downloaded_bytes), format_bytes(p.total_bytes)),
+                m.x + 20.0,
+                m.y + 92.0,
+                m.w - 40.0,
+                12.0,
+                TEXT_PRIMARY,
+                true,
+            );
+            text.draw_text(
+                canvas,
+                &format!("سرعت: {spd}  •  زمان باقی‌مانده: {eta}"),
+                m.x + 20.0,
+                m.y + 116.0,
+                m.w - 40.0,
+                11.5,
+                TEXT_SECONDARY,
+                true,
+            );
+            draw_pill_btn(text, canvas, layout.upd_btn_a, "ادامه در پس‌زمینه", hover == HitTarget::UpdateBackgroundDl, true, true, 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_b, "لغو", hover == HitTarget::UpdateCancelDl, false, true, 1.0);
+        }
+        ActivePopup::UpdateReady => {
+            text.draw_text_rtl(canvas, "به‌روزرسانی تأیید و آماده شد", m.x + 52.0, m.y + 18.0, m.w - 72.0, 14.5, ACCENT_CYAN);
+            text.draw_text_rtl(
+                canvas,
+                "به‌روزرسانی آمادهٔ نصبه. می‌خوای همین الان ویدو رو به‌روزرسانی کنیم؟",
+                m.x + 20.0,
+                m.y + 62.0,
+                m.w - 40.0,
+                12.5,
+                TEXT_PRIMARY,
+            );
+            text.draw_text_rtl(
+                canvas,
+                &format!("نوع بسته: {} — تنظیمات و تاریخچه حفظ می‌شوند.", updater.install_kind().label_fa()),
+                m.x + 20.0,
+                m.y + 92.0,
+                m.w - 40.0,
+                11.5,
+                TEXT_SECONDARY,
+            );
+            draw_pill_btn(text, canvas, layout.upd_btn_a, "نصب و اجرای مجدد", hover == HitTarget::UpdateInstallNow, true, true, 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_b, "نصب بعد از خروج", hover == HitTarget::UpdateInstallOnExit, false, true, 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_c, "بعداً", hover == HitTarget::UpdateReadyLater, false, true, 1.0);
+        }
+        ActivePopup::UpdateSettings => {
+            text.draw_text_rtl(canvas, "به‌روزرسانی برنامه", m.x + 52.0, m.y + 18.0, m.w - 72.0, 14.5, TEXT_PRIMARY);
+            let latest = snap
+                .latest_version
+                .as_deref()
+                .or(config.last_known_latest_version.as_deref())
+                .unwrap_or("بررسی نشده");
+            let last_chk = config
+                .last_update_check_unix
+                .map(|ts| {
+                    let mins = (UpdateManager::now_unix().saturating_sub(ts)) / 60;
+                    if mins < 1 { "همین الان".into() }
+                    else if mins < 60 { format!("{mins} دقیقه پیش") }
+                    else { format!("{} ساعت پیش", mins / 60) }
+                })
+                .unwrap_or_else(|| "هرگز".into());
+            let ignored = config.ignored_update_version.as_deref().unwrap_or("ندارد");
+
+            let box_r = Rect::new(m.x + 20.0, m.y + 52.0, m.w - 40.0, 86.0);
+            canvas.fill_round_rect(box_r, 10.0, BG_PANEL_ALT, 0.92);
+            text.draw_text_rtl(canvas, &format!("نسخهٔ نصب‌شده:  {} ({})", snap.current_version, updater.install_kind().label_fa()), box_r.x + 12.0, box_r.y + 8.0, box_r.w - 24.0, 12.0, TEXT_PRIMARY);
+            text.draw_text_rtl(canvas, &format!("آخرین نسخهٔ موجود:  {latest}"), box_r.x + 12.0, box_r.y + 28.0, box_r.w - 24.0, 12.0, ACCENT_CYAN);
+            text.draw_text_rtl(canvas, &format!("زمان آخرین بررسی:  {last_chk}"), box_r.x + 12.0, box_r.y + 48.0, box_r.w - 24.0, 11.5, TEXT_SECONDARY);
+            text.draw_text_rtl(canvas, &format!("نسخهٔ نادیده‌گرفته‌شده:  {ignored}"), box_r.x + 12.0, box_r.y + 66.0, box_r.w - 24.0, 11.0, TEXT_MUTED);
+
+            let auto_lbl = if config.auto_check_updates {
+                "بررسی خودکار به‌روزرسانی: روشن"
+            } else {
+                "بررسی خودکار به‌روزرسانی: خاموش"
+            };
+            let chk_lbl = if snap.checking {
+                "در حال بررسی..."
+            } else {
+                "بررسی دستی نسخهٔ جدید"
+            };
+            draw_pill_btn(text, canvas, layout.upd_btn_a, auto_lbl, hover == HitTarget::UpdateToggleAuto, config.auto_check_updates, true, 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_b, chk_lbl, hover == HitTarget::UpdateManualCheck, false, !snap.checking, 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_c, "تاریخچهٔ تغییرات", hover == HitTarget::UpdateOpenNotes, false, true, 1.0);
+            draw_pill_btn(text, canvas, layout.upd_btn_d, "بازنشانی نادیده‌گرفته‌ها", hover == HitTarget::UpdateResetIgnored, false, config.ignored_update_version.is_some(), 1.0);
+        }
+        _ => {}
+    }
 }
 
 fn draw_icon_btn(canvas: &mut Canvas<'_>, r: Rect, hovered: bool, alpha: f32) {

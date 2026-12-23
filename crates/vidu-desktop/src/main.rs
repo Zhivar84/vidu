@@ -73,7 +73,7 @@ impl ApplicationHandler for Runner {
             Duration::from_millis(16)
         } else if app.is_playing() {
             Duration::from_millis(45)
-        } else if app.has_active_toast() {
+        } else if app.has_active_toast() || app.is_updater_active() {
             Duration::from_millis(120)
         } else {
             // Event-driven low-CPU wait while paused or idle.
@@ -84,10 +84,17 @@ impl ApplicationHandler for Runner {
 }
 
 fn main() {
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    // Pure-Rust portable update helper mode (runs silently with zero console/PowerShell popup).
+    if raw_args.first().map(String::as_str) == Some("--apply-portable-update") {
+        let code = vidu_updater::run_portable_helper_from_args(&raw_args);
+        std::process::exit(code);
+    }
+
     let mut engine = EngineKind::Default;
     let mut ffmpeg_dir: Option<PathBuf> = None;
     let mut files = Vec::new();
-    let mut it = env::args().skip(1);
+    let mut it = raw_args.into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--mock" => engine = EngineKind::Mock,

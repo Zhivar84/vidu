@@ -15,6 +15,7 @@ cosmic-text = "0.12.1"
 raw-window-handle.workspace = true
 softbuffer = { version = "0.4.8", default-features = false }
 vidu-core.workspace = true
+vidu-updater.workspace = true
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

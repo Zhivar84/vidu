@@ -1,0 +1,24 @@
+[package]
+name = "vidu-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Lightweight, Ed25519-verified Rust auto-updater for Vidu"
+
+[dependencies]
+base64 = "0.22.1"
+crossbeam-channel.workspace = true
+ed25519-dalek = { version = "2.2.0", default-features = false, features = ["std"] }
+parking_lot.workspace = true
+semver = "1.0.28"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10.9"
+thiserror.workspace = true
+ureq = { version = "2.12.1", default-features = false, features = ["tls", "gzip"] }
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+ed25519-dalek = { version = "2.2.0", default-features = false, features = ["std", "rand_core"] }
