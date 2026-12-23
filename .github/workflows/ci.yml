@@ -77,7 +77,16 @@ jobs:
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
           printf "sdk.dir=%s\n" "$SDK_ROOT" > local.properties
-          gradle :app:assembleDebug --no-daemon --stacktrace
+          set +e
+          gradle :app:assembleDebug --no-daemon > /tmp/gradle.log 2>&1
+          RC=$?
+          set -e
+          cat /tmp/gradle.log
+          if [ "$RC" -ne 0 ]; then
+            ERR=$(grep -E "FAILURE:|What went wrong:|e: file:|error:|CMake Error|Could not" /tmp/gradle.log | head -n 8 | tr '\n' ' ')
+            echo "::error::Gradle failed (rc=$RC): $ERR"
+            exit "$RC"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-android-apk
