@@ -48,9 +48,24 @@ impl ViduPlayer {
     /// Creates a player using `libmpv` when available at runtime, otherwise falling back
     /// cleanly to [`MockBackend`] so UI/CLI/tests stay functional.
     pub fn new(config: ViduConfig, force_mock: bool) -> Self {
+        Self::new_with_window(config, force_mock, None)
+    }
+
+    /// Creates a player with an optional native video window handle (`wid`) bound
+    /// **before** `mpv_initialize()` for rock-solid zero-copy rendering on Windows & X11.
+    pub fn new_with_window(
+        config: ViduConfig,
+        force_mock: bool,
+        initial_wid: Option<usize>,
+    ) -> Self {
         let (tx, rx) = bounded(EVENT_CHANNEL_CAPACITY);
-        let (backend, diagnostic) =
-            create_backend(tx, &config, force_mock, config.mpv_library_path.as_deref());
+        let (backend, diagnostic) = create_backend(
+            tx,
+            &config,
+            force_mock,
+            config.mpv_library_path.as_deref(),
+            initial_wid,
+        );
         Self::from_parts(backend, rx, config, diagnostic)
     }
 
@@ -776,7 +791,12 @@ impl ViduPlayer {
                         advance_eof = true;
                     }
                 }
-                PlayerEvent::LogMessage { .. } => {}
+                PlayerEvent::LogMessage { level, text } => {
+                    if level == "error" || level == "fatal" {
+                        self.snapshot.last_error = Some(text.clone());
+                    }
+                    append_log_line(text);
+                }
             }
             drained.push(ev);
         }
@@ -808,6 +828,7 @@ fn create_backend(
     config: &ViduConfig,
     force_mock: bool,
     custom_mpv_path: Option<&Path>,
+    initial_wid: Option<usize>,
 ) -> (Box<dyn PlaybackBackend>, String) {
     if force_mock {
         return (
@@ -823,6 +844,7 @@ fn create_backend(
             config.profile,
             config.audio_only_mode,
             custom_mpv_path,
+            initial_wid,
         ) {
             Ok(mpv) => {
                 let msg = format!(
@@ -845,11 +867,28 @@ fn create_backend(
 
     #[cfg(not(feature = "mpv"))]
     {
-        let _ = custom_mpv_path;
+        let _ = (custom_mpv_path, initial_wid);
         (
             Box::new(MockBackend::new(tx, config.profile, config.audio_only_mode)),
             "بدون feature libmpv — حالت پیش‌نمایش".into(),
         )
+    }
+}
+
+fn append_log_line(line: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("vidu-mpv.log");
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 256 * 1024 {
+            let _ = std::fs::write(&path, b"");
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{line}");
     }
 }
 

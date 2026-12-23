@@ -43,24 +43,45 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo build --workspace --release
-      - name: Bundle standalone libmpv-2.dll and package Windows zip
+      - name: Build Windows Installer (.exe) and clean Portable (.zip)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist/vidu-windows-x64 | Out-Null
-          Copy-Item target/release/vidu-desktop.exe, target/release/vidu-cli.exe, target/release/vidu_ffi.dll, crates/vidu-ffi/include/vidu.h, scripts/fetch-libmpv-windows.ps1, LICENSE, THIRD_PARTY_NOTICES.txt, README.md dist/vidu-windows-x64/
-          powershell -ExecutionPolicy Bypass -File scripts/fetch-libmpv-windows.ps1 -OutDir dist/vidu-windows-x64
-          Compress-Archive -Path dist/vidu-windows-x64/* -DestinationPath vidu-windows-x64.zip -Force
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = "0.2.1" }
+
+          New-Item -ItemType Directory -Force -Path dist/vidu-portable | Out-Null
+          Copy-Item target/release/vidu-desktop.exe, LICENSE, THIRD_PARTY_NOTICES.txt dist/vidu-portable/
+          powershell -ExecutionPolicy Bypass -File scripts/fetch-libmpv-windows.ps1 -OutDir dist/vidu-portable
+          Compress-Archive -Path dist/vidu-portable/* -DestinationPath "dist/Vidu-${ver}-Portable-x64.zip" -Force
+
+          New-Item -ItemType Directory -Force -Path dist/vidu-sdk | Out-Null
+          Copy-Item target/release/vidu-cli.exe, target/release/vidu_ffi.dll, crates/vidu-ffi/include/vidu.h, LICENSE, THIRD_PARTY_NOTICES.txt dist/vidu-sdk/
+          Compress-Archive -Path dist/vidu-sdk/* -DestinationPath "dist/vidu-sdk-windows-x64.zip" -Force
+
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = @{ Source = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = @{ Source = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          }
+          & $iscc.Source "/DAppVersion=$ver" packaging\windows\vidu.iss
+          Get-ChildItem dist\Vidu-*.exe, dist\Vidu-*.zip, dist\vidu-sdk-*.zip
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-windows-x64
-          path: vidu-windows-x64.zip
-      - name: Upload Windows asset to Release
+          path: |
+            dist/Vidu-*-Setup-x64.exe
+            dist/Vidu-*-Portable-x64.zip
+            dist/vidu-sdk-windows-x64.zip
+      - name: Upload Windows assets to Release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" vidu-windows-x64.zip --clobber
+        run: gh release upload "$TAG" dist/Vidu-*-Setup-x64.exe dist/Vidu-*-Portable-x64.zip dist/vidu-sdk-windows-x64.zip --clobber
 
   desktop-linux:
     needs: [create-release]

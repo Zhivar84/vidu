@@ -117,6 +117,7 @@ struct MpvApi {
     command: unsafe extern "C" fn(*mut MpvHandle, *const *const c_char) -> c_int,
     wait_event: unsafe extern "C" fn(*mut MpvHandle, f64) -> *mut MpvEvent,
     wakeup: unsafe extern "C" fn(*mut MpvHandle),
+    request_log_messages: unsafe extern "C" fn(*mut MpvHandle, *const c_char) -> c_int,
 }
 
 // `mpv_handle` is thread-safe per libmpv's client.h contract, and our loaded
@@ -188,6 +189,10 @@ impl MpvApi {
             unsafe extern "C" fn(*mut MpvHandle, f64) -> *mut MpvEvent
         );
         let wakeup = load_sym!(b"mpv_wakeup\0", unsafe extern "C" fn(*mut MpvHandle));
+        let request_log_messages = load_sym!(
+            b"mpv_request_log_messages\0",
+            unsafe extern "C" fn(*mut MpvHandle, *const c_char) -> c_int
+        );
 
         Ok(Self {
             _lib: lib,
@@ -204,6 +209,7 @@ impl MpvApi {
             command,
             wait_event,
             wakeup,
+            request_log_messages,
         })
     }
 
@@ -305,6 +311,7 @@ impl MpvBackend {
         profile: MemoryProfile,
         audio_only: bool,
         custom_path: Option<&Path>,
+        initial_wid: Option<usize>,
     ) -> Result<Self> {
         let (api, loaded_path) = MpvApi::load(custom_path)?;
         let api = Arc::new(api);
@@ -327,13 +334,32 @@ impl MpvBackend {
             }
         }
 
-        // Force video output onto modern GPU APIs with automatic fallback.
+        // Bind native window handle (`wid`) BEFORE `mpv_initialize()` so D3D11/Vulkan/X11
+        // swapchains attach cleanly from the very first frame.
+        if let Some(wid) = initial_wid {
+            let wid_str = (wid as i64).to_string();
+            if let (Ok(ck), Ok(cv)) = (CString::new("wid"), CString::new(wid_str)) {
+                let _ = unsafe { (api.set_option_string)(handle, ck.as_ptr(), cv.as_ptr()) };
+            }
+        }
+
+        // Force video output onto modern GPU APIs with automatic legacy fallback.
         if !audio_only {
-            for (k, v) in [("vo", "gpu-next,gpu"), ("gpu-context", "auto")] {
+            for (k, v) in [
+                ("vo", "gpu-next,gpu,direct3d"),
+                ("gpu-context", "auto"),
+                ("keepaspect-window", "no"),
+                ("force-window", "yes"),
+            ] {
                 if let (Ok(ck), Ok(cv)) = (CString::new(k), CString::new(v)) {
                     let _ = unsafe { (api.set_option_string)(handle, ck.as_ptr(), cv.as_ptr()) };
                 }
             }
+        }
+
+        // Request warnings/errors so playback issues are never silent.
+        if let Ok(lvl) = CString::new("warn") {
+            let _ = unsafe { (api.request_log_messages)(handle, lvl.as_ptr()) };
         }
 
         let rc = unsafe { (api.initialize)(handle) };
@@ -512,7 +538,7 @@ impl PlaybackBackend for MpvBackend {
     }
 
     fn set_video_window(&mut self, handle: usize) -> Result<()> {
-        self.set_prop("wid", &handle.to_string())
+        self.set_prop("wid", &(handle as i64).to_string())
     }
 
     fn set_aspect_ratio(&mut self, ratio: AspectRatio) -> Result<()> {
@@ -716,8 +742,10 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                 if !ev.data.is_null() {
                     let msg = unsafe { &*(ev.data as *const MpvEventLogMessage) };
                     let level = unsafe { cstr_to_string(msg.level) };
+                    let prefix = unsafe { cstr_to_string(msg.prefix) };
                     let text = unsafe { cstr_to_string(msg.text) };
-                    let _ = tx.try_send(PlayerEvent::LogMessage { level, text });
+                    let full = format!("[{level}][{prefix}] {}", text.trim_end());
+                    let _ = tx.try_send(PlayerEvent::LogMessage { level, text: full });
                 }
             }
             MPV_EVENT_PROPERTY_CHANGE => {

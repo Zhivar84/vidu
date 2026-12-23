@@ -1,6 +1,7 @@
 //! Platform hooks: native child window (`wid`) for zero-copy libmpv rendering,
 //! native Open File dialog, and clipboard paste without heavy UI frameworks.
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use winit::window::Window;
 
@@ -12,6 +13,7 @@ pub struct VideoHost {
     x11_window: Option<usize>,
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     _placeholder: (),
+    last_bounds: Cell<Option<(i32, i32, i32, i32, bool)>>,
 }
 
 impl VideoHost {
@@ -25,7 +27,10 @@ impl VideoHost {
             };
             let parent_hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
             let hwnd = unsafe { create_win32_child(parent_hwnd) }?;
-            Some(Self { hwnd: hwnd as isize })
+            Some(Self {
+                hwnd: hwnd as isize,
+                last_bounds: Cell::new(None),
+            })
         }
 
         #[cfg(target_os = "linux")]
@@ -39,6 +44,7 @@ impl VideoHost {
             };
             x11_window.map(|w| Self {
                 x11_window: Some(w),
+                last_bounds: Cell::new(None),
             })
         }
 
@@ -65,6 +71,12 @@ impl VideoHost {
     }
 
     pub fn set_bounds(&self, x: i32, y: i32, width: i32, height: i32, visible: bool) {
+        let next = (x, y, width, height, visible);
+        if self.last_bounds.get() == Some(next) {
+            return;
+        }
+        self.last_bounds.set(Some(next));
+
         #[cfg(target_os = "windows")]
         unsafe {
             use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -111,10 +123,31 @@ unsafe fn create_win32_child(
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, LoadCursorW, RegisterClassW, CS_HREDRAW, CS_OWNDC,
-        CS_VREDRAW, IDC_ARROW, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, LoadCursorW, RegisterClassW,
+        SetWindowLongPtrW, SetWindowPos, CS_HREDRAW, CS_OWNDC, CS_VREDRAW, GWL_STYLE, IDC_ARROW,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WNDCLASSW,
+        WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
     };
+
+    // CRITICAL: Ensure the parent winit window has WS_CLIPCHILDREN so softbuffer GDI BitBlt
+    // never paints over the hardware-accelerated libmpv child HWND!
+    let style = unsafe { GetWindowLongPtrW(parent, GWL_STYLE) };
+    if (style & WS_CLIPCHILDREN as isize) == 0 {
+        unsafe {
+            SetWindowLongPtrW(parent, GWL_STYLE, style | WS_CLIPCHILDREN as isize);
+            SetWindowPos(
+                parent,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
 
     let class_name: Vec<u16> = OsStr::new("ViduVideoSurface")
         .encode_wide()
@@ -152,7 +185,12 @@ unsafe fn create_win32_child(
             std::ptr::null(),
         )
     };
-    (!hwnd.is_null()).then_some(hwnd)
+    if hwnd.is_null() {
+        return None;
+    }
+    // Pass mouse clicks, double-clicks, hover, and scroll wheel straight through to Vidu's parent window.
+    unsafe { EnableWindow(hwnd, 0) };
+    Some(hwnd)
 }
 
 /// Opens a native file dialog accepting all video, audio, subtitle, and playlist formats.

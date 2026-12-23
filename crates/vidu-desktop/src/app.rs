@@ -153,20 +153,15 @@ impl ViduApp {
             .expect("failed to create softbuffer surface");
 
         let config = ViduConfig::load_or_default(None);
-        let mut player = ViduPlayer::new(config, force_mock);
 
-        // Attach native child window handle when the real libmpv engine is available.
-        let video_host = if player.is_real_engine() {
-            let host = VideoHost::create(&window);
-            if let Some(ref h) = host {
-                if let Some(raw) = h.raw_handle() {
-                    let _ = player.set_video_window(raw);
-                }
-            }
-            host
+        // Create native child HWND FIRST and pass it to libmpv BEFORE mpv_initialize()!
+        let video_host = if !force_mock {
+            VideoHost::create(&window)
         } else {
             None
         };
+        let initial_wid = video_host.as_ref().and_then(|h| h.raw_handle());
+        let mut player = ViduPlayer::new_with_window(config, force_mock, initial_wid);
 
         for file in initial_files {
             let _ = player.enqueue(file, true);
@@ -891,6 +886,8 @@ impl ViduApp {
                     self.last_stage_click = Some(now);
                     if self.player.snapshot.source.is_some() {
                         let _ = self.player.toggle_pause();
+                    } else if let Some(path) = open_media_dialog() {
+                        self.open_file_path(path);
                     }
                 }
             }
@@ -1232,6 +1229,8 @@ impl ViduApp {
         let h = size.height as f32;
         self.compute_layout(w, h);
 
+        // Keep native libmpv child HWND cleanly hidden when overlays/popups are open,
+        // and shrink stage during stats overlay so text stays readable over video.
         let show_native_video = self.player.is_real_engine()
             && self.player.snapshot.source.is_some()
             && !self.player.snapshot.audio_only
