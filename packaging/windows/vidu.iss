@@ -76,7 +76,7 @@ begin
   Result := WizardSilent and (ExpandConstant('{param:VIDURELAUNCH|0}') = '1');
 end;
 
-; Registration can be enabled in the player after Setup was run without assoc.
+// Registration can be enabled in the player after Setup was run without assoc.
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   Command: String;
