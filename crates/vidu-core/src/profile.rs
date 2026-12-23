@@ -115,7 +115,7 @@ impl MemoryProfile {
             ("hwdec", t.hwdec),
             ("vd-lavc-threads", t.lavc_threads),
             ("icc-cache", t.icc_cache),
-            ("keep-open", "yes"),
+            ("keep-open", "no"),
             ("idle", "yes"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),

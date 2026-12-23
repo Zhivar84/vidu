@@ -3,14 +3,39 @@ name: Vidu CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
+  create-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; assets will be updated."
+          else
+            gh release create "$TAG" \
+              --title "Vidu $TAG" \
+              --notes "نسخهٔ $TAG پخش‌کنندهٔ Vidu — فایل‌های ویندوز، لینوکس، اندروید و iOS به‌محض اتمام بیلد هر پلتفرم همین‌جا اضافه می‌شوند. راهنمای کامل اجرا و نصب در README.md آمده است." \
+              --latest
+          fi
+
   desktop-windows:
+    needs: [create-release]
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,16 +43,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo build --workspace --release
+      - name: Package Windows bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/vidu-windows-x64 | Out-Null
+          Copy-Item target/release/vidu-desktop.exe, target/release/vidu-cli.exe, target/release/vidu_ffi.dll, crates/vidu-ffi/include/vidu.h, scripts/fetch-libmpv-windows.ps1, LICENSE, README.md dist/vidu-windows-x64/
+          Compress-Archive -Path dist/vidu-windows-x64/* -DestinationPath vidu-windows-x64.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-windows-x64
-          path: |
-            target/release/vidu-desktop.exe
-            target/release/vidu-cli.exe
-            target/release/vidu_ffi.dll
-            crates/vidu-ffi/include/vidu.h
+          path: vidu-windows-x64.zip
+      - name: Upload Windows asset to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" vidu-windows-x64.zip --clobber
 
   desktop-linux:
+    needs: [create-release]
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,16 +72,25 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libfontconfig1-dev
       - run: cargo test --workspace
       - run: cargo build --workspace --release
+      - name: Package Linux bundle
+        run: |
+          mkdir -p dist/vidu-linux-x64
+          cp target/release/vidu-desktop target/release/vidu-cli target/release/libvidu_ffi.so crates/vidu-ffi/include/vidu.h LICENSE README.md dist/vidu-linux-x64/
+          tar -czf vidu-linux-x64.tar.gz -C dist vidu-linux-x64
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-linux-x64
-          path: |
-            target/release/vidu-desktop
-            target/release/vidu-cli
-            target/release/libvidu_ffi.so
-            crates/vidu-ffi/include/vidu.h
+          path: vidu-linux-x64.tar.gz
+      - name: Upload Linux asset to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" vidu-linux-x64.tar.gz --clobber
 
   android-apk:
+    needs: [create-release]
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,15 +138,29 @@ jobs:
             echo "::error::Gradle rc=$RC: $ERR"
             exit "$RC"
           fi
+      - name: Package Android assets
+        run: |
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk vidu-android-debug.apk
+          mkdir -p dist/vidu-android-jniLibs
+          cp -r apps/android/app/src/main/jniLibs/* dist/vidu-android-jniLibs/
+          cp crates/vidu-ffi/include/vidu.h dist/vidu-android-jniLibs/
+          (cd dist && zip -r ../vidu-android-jniLibs.zip vidu-android-jniLibs)
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-android-apk
           path: |
-            apps/android/app/build/outputs/apk/debug/*.apk
-            apps/android/app/src/main/jniLibs/**
-            crates/vidu-ffi/include/vidu.h
+            vidu-android-debug.apk
+            vidu-android-jniLibs.zip
+      - name: Upload Android assets to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" vidu-android-debug.apk vidu-android-jniLibs.zip --clobber
 
   ios-swiftui:
+    needs: [create-release]
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -122,10 +180,22 @@ jobs:
             -import-objc-header apps/ios/ViduApp/Vidu-Bridging-Header.h \
             apps/ios/ViduApp/ViduPlayerStore.swift \
             apps/ios/ViduApp/ContentView.swift
+      - name: Package iOS bundle
+        run: |
+          mkdir -p dist/vidu-ios-staticlib/device dist/vidu-ios-staticlib/simulator dist/vidu-ios-staticlib/ViduApp
+          cp target/aarch64-apple-ios/mobile/libvidu_ffi.a dist/vidu-ios-staticlib/device/
+          cp target/aarch64-apple-ios-sim/mobile/libvidu_ffi.a dist/vidu-ios-staticlib/simulator/
+          cp crates/vidu-ffi/include/vidu.h dist/vidu-ios-staticlib/
+          cp apps/ios/ViduApp/* dist/vidu-ios-staticlib/ViduApp/
+          cp apps/ios/README.md LICENSE dist/vidu-ios-staticlib/
+          tar -czf vidu-ios-staticlib.tar.gz -C dist vidu-ios-staticlib
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-ios-staticlib
-          path: |
-            target/aarch64-apple-ios/mobile/libvidu_ffi.a
-            target/aarch64-apple-ios-sim/mobile/libvidu_ffi.a
-            crates/vidu-ffi/include/vidu.h
+          path: vidu-ios-staticlib.tar.gz
+      - name: Upload iOS asset to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" vidu-ios-staticlib.tar.gz --clobber
