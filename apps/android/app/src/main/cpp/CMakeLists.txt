@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(vidu_jni C)
 
-set(VIDU_FFI_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../crates/vidu-ffi/include")
+set(VIDU_FFI_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../crates/vidu-ffi/include")
 set(VIDU_JNI_LIBS "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
 
 add_library(vidu_ffi_prebuilt SHARED IMPORTED)

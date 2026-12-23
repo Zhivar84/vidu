@@ -76,8 +76,8 @@ jobs:
           SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-          printf "sdk.dir=%s\nndk.dir=%s\n" "$SDK_ROOT" "$ANDROID_NDK_HOME" > local.properties
-          gradle :app:assembleDebug --no-daemon
+          printf "sdk.dir=%s\n" "$SDK_ROOT" > local.properties
+          gradle :app:assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-android-apk

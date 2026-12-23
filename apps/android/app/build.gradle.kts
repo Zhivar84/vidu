@@ -27,6 +27,10 @@ android {
         }
     }
 
+    System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let {
+        ndkPath = it
+    }
+
     buildFeatures {
         compose = true
     }
