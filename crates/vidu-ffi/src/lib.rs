@@ -6,7 +6,7 @@
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
-use vidu_core::{MemoryProfile, PlaybackStatus, ViduConfig, ViduPlayer};
+use vidu_core::{MemoryProfile, PlaybackStatus, ScreenshotMode, ViduConfig, ViduPlayer};
 
 pub const VIDU_OK: i32 = 0;
 pub const VIDU_ERR_NULL: i32 = -1;
@@ -303,6 +303,89 @@ pub extern "C" fn vidu_set_video_window(handle: *mut ViduHandle, native_handle: 
             VIDU_ERR_ENGINE
         }
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_cycle_aspect_ratio(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.cycle_aspect_ratio().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_cycle_hwdec(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.cycle_hwdec_mode().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_cycle_audio_eq(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.cycle_audio_eq().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_set_audio_delay(handle: *mut ViduHandle, secs: f64) -> i32 {
+    with_handle(handle, |p| if p.set_audio_delay(secs).is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_adjust_sub_scale(handle: *mut ViduHandle, delta: f64) -> i32 {
+    with_handle(handle, |p| if p.adjust_sub_scale(delta).is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_adjust_sub_delay(handle: *mut ViduHandle, delta_secs: f64) -> i32 {
+    with_handle(handle, |p| if p.adjust_sub_delay(delta_secs).is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_set_video_zoom(handle: *mut ViduHandle, delta_zoom: f64) -> i32 {
+    with_handle(handle, |p| if p.adjust_video_zoom(delta_zoom).is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_cycle_video_rotate(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.cycle_video_rotate().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_toggle_deinterlace(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.toggle_deinterlace().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_cycle_ab_loop(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.cycle_ab_loop().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_frame_step(handle: *mut ViduHandle, forward: i32) -> i32 {
+    with_handle(handle, |p| if p.frame_step(forward != 0).is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_next_chapter(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.next_chapter().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_prev_chapter(handle: *mut ViduHandle) -> i32 {
+    with_handle(handle, |p| if p.prev_chapter().is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_set_sleep_timer_minutes(handle: *mut ViduHandle, minutes: u64) -> i32 {
+    with_handle(handle, |p| {
+        p.set_sleep_timer_minutes(minutes);
+        VIDU_OK
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_screenshot(handle: *mut ViduHandle, include_subtitles: i32) -> i32 {
+    let mode = if include_subtitles != 0 {
+        ScreenshotMode::Subtitles
+    } else {
+        ScreenshotMode::Video
+    };
+    with_handle(handle, |p| if p.take_screenshot(mode).is_ok() { VIDU_OK } else { VIDU_ERR_ENGINE })
 }
 
 #[unsafe(no_mangle)]

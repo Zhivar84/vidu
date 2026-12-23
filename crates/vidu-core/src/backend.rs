@@ -1,3 +1,6 @@
+use crate::controls::{
+    AspectRatio, AudioEqPreset, ChapterInfo, HwdecMode, ScreenshotMode, SubtitleStyle, VideoColor,
+};
 use crate::error::Result;
 use crate::media::{classify_source, display_title, MediaKind, TrackInfo, TrackKind};
 use crate::profile::MemoryProfile;
@@ -28,6 +31,48 @@ pub trait PlaybackBackend: Send {
     fn apply_profile(&mut self, profile: MemoryProfile, audio_only: bool) -> Result<()>;
     /// Optional native window handle embedding (HWND on Windows, XID on X11, Surface/View elsewhere).
     fn set_video_window(&mut self, _handle: usize) -> Result<()> {
+        Ok(())
+    }
+    fn set_aspect_ratio(&mut self, _ratio: AspectRatio) -> Result<()> {
+        Ok(())
+    }
+    fn set_hwdec_mode(&mut self, _mode: HwdecMode) -> Result<()> {
+        Ok(())
+    }
+    fn set_audio_eq(&mut self, _preset: &AudioEqPreset) -> Result<()> {
+        Ok(())
+    }
+    fn set_audio_delay(&mut self, _secs: f64) -> Result<()> {
+        Ok(())
+    }
+    fn set_subtitle_style(&mut self, _style: &SubtitleStyle) -> Result<()> {
+        Ok(())
+    }
+    fn set_video_color(&mut self, _color: VideoColor) -> Result<()> {
+        Ok(())
+    }
+    fn set_video_zoom(&mut self, _zoom: f64) -> Result<()> {
+        Ok(())
+    }
+    fn set_video_rotate(&mut self, _degrees: i32) -> Result<()> {
+        Ok(())
+    }
+    fn set_deinterlace(&mut self, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+    fn set_ab_loop(&mut self, _a: Option<f64>, _b: Option<f64>) -> Result<()> {
+        Ok(())
+    }
+    fn frame_step(&mut self, _forward: bool) -> Result<()> {
+        Ok(())
+    }
+    fn screenshot(&mut self, _path: &str, _mode: ScreenshotMode) -> Result<()> {
+        Ok(())
+    }
+    fn set_chapter(&mut self, _index: i64) -> Result<()> {
+        Ok(())
+    }
+    fn set_raw_option(&mut self, _key: &str, _value: &str) -> Result<()> {
         Ok(())
     }
     /// Advances simulated backends (no-op for event-driven engines like libmpv).
@@ -185,6 +230,24 @@ impl PlaybackBackend for MockBackend {
             });
         }
         self.emit(PlayerEvent::HwdecChanged(Some("preview-none".into())));
+        self.emit(PlayerEvent::VideoCodecChanged(if kind.is_audio_only() {
+            None
+        } else {
+            Some("hevc".into())
+        }));
+        self.emit(PlayerEvent::AudioCodecChanged(Some("opus".into())));
+        self.emit(PlayerEvent::FpsChanged(if kind.is_audio_only() { 0.0 } else { 23.976 }));
+        if !kind.is_audio_only() {
+            self.emit(PlayerEvent::ChaptersUpdated(vec![
+                ChapterInfo { index: 0, title: "شروع".into(), time_secs: 0.0 },
+                ChapterInfo { index: 1, title: "بخش میانی".into(), time_secs: duration * 0.45 },
+                ChapterInfo { index: 2, title: "پایان‌بندی".into(), time_secs: duration * 0.85 },
+            ]));
+            self.emit(PlayerEvent::ChapterChanged(0));
+        } else {
+            self.emit(PlayerEvent::ChaptersUpdated(Vec::new()));
+            self.emit(PlayerEvent::ChapterChanged(-1));
+        }
         self.emit(PlayerEvent::StateChanged(PlaybackStatus::Playing));
         Ok(())
     }

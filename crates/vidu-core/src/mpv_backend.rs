@@ -8,6 +8,9 @@
 //!   subtitles, and network streams whenever `libmpv` is present at runtime.
 
 use crate::backend::PlaybackBackend;
+use crate::controls::{
+    AspectRatio, AudioEqPreset, ChapterInfo, HwdecMode, ScreenshotMode, SubtitleStyle, VideoColor,
+};
 use crate::error::{Result, ViduError};
 use crate::media::{classify_source, display_title, TrackInfo, TrackKind};
 use crate::profile::MemoryProfile;
@@ -53,6 +56,11 @@ const OBS_WIDTH: u64 = 9;
 const OBS_HEIGHT: u64 = 10;
 const OBS_HWDEC: u64 = 11;
 const OBS_TRACK_LIST: u64 = 12;
+const OBS_VIDEO_CODEC: u64 = 13;
+const OBS_AUDIO_CODEC: u64 = 14;
+const OBS_FPS: u64 = 15;
+const OBS_CHAPTER_LIST: u64 = 16;
+const OBS_CHAPTER: u64 = 17;
 
 #[repr(C)]
 struct MpvHandle {
@@ -257,6 +265,14 @@ pub fn candidate_library_paths(custom_path: Option<&Path>) -> Vec<PathBuf> {
 }
 
 #[derive(Debug, Deserialize)]
+struct MpvChapterEntry {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    time: f64,
+}
+
+#[derive(Debug, Deserialize)]
 struct MpvTrackEntry {
     id: i64,
     #[serde(rename = "type")]
@@ -340,6 +356,11 @@ impl MpvBackend {
             (OBS_HEIGHT, "height", MPV_FORMAT_INT64),
             (OBS_HWDEC, "hwdec-current", MPV_FORMAT_STRING),
             (OBS_TRACK_LIST, "track-list", MPV_FORMAT_STRING),
+            (OBS_VIDEO_CODEC, "video-codec", MPV_FORMAT_STRING),
+            (OBS_AUDIO_CODEC, "audio-codec", MPV_FORMAT_STRING),
+            (OBS_FPS, "estimated-vf-fps", MPV_FORMAT_DOUBLE),
+            (OBS_CHAPTER_LIST, "chapter-list", MPV_FORMAT_STRING),
+            (OBS_CHAPTER, "chapter", MPV_FORMAT_INT64),
         ];
 
         for &(tag, name, fmt) in observations {
@@ -491,6 +512,93 @@ impl PlaybackBackend for MpvBackend {
 
     fn set_video_window(&mut self, handle: usize) -> Result<()> {
         self.set_prop("wid", &handle.to_string())
+    }
+
+    fn set_aspect_ratio(&mut self, ratio: AspectRatio) -> Result<()> {
+        self.set_prop("video-aspect-override", ratio.mpv_value())
+    }
+
+    fn set_hwdec_mode(&mut self, mode: HwdecMode) -> Result<()> {
+        self.set_prop("hwdec", mode.mpv_value())
+    }
+
+    fn set_audio_eq(&mut self, preset: &AudioEqPreset) -> Result<()> {
+        let af = preset.mpv_af_string();
+        self.set_prop("af", &af)
+    }
+
+    fn set_audio_delay(&mut self, secs: f64) -> Result<()> {
+        self.set_prop("audio-delay", &format!("{:.3}", secs.clamp(-30.0, 30.0)))
+    }
+
+    fn set_subtitle_style(&mut self, style: &SubtitleStyle) -> Result<()> {
+        let _ = self.set_prop("sub-scale", &format!("{:.2}", style.scale.clamp(0.4, 3.0)));
+        let _ = self.set_prop(
+            "sub-delay",
+            &format!("{:.3}", style.delay_secs.clamp(-30.0, 30.0)),
+        );
+        let _ = self.set_prop("sub-pos", &style.pos.clamp(0, 100).to_string());
+        let _ = self.set_prop("sub-color", &style.color);
+        let _ = self.set_prop(
+            "sub-border-size",
+            &format!("{:.2}", style.border_size.clamp(0.0, 5.0)),
+        );
+        if let Some(font) = &style.font {
+            if !font.trim().is_empty() {
+                let _ = self.set_prop("sub-font", font.trim());
+            }
+        }
+        Ok(())
+    }
+
+    fn set_video_color(&mut self, color: VideoColor) -> Result<()> {
+        let _ = self.set_prop("brightness", &color.brightness.clamp(-100, 100).to_string());
+        let _ = self.set_prop("contrast", &color.contrast.clamp(-100, 100).to_string());
+        let _ = self.set_prop("saturation", &color.saturation.clamp(-100, 100).to_string());
+        let _ = self.set_prop("gamma", &color.gamma.clamp(-100, 100).to_string());
+        let _ = self.set_prop("hue", &color.hue.clamp(-100, 100).to_string());
+        Ok(())
+    }
+
+    fn set_video_zoom(&mut self, zoom: f64) -> Result<()> {
+        self.set_prop("video-zoom", &format!("{:.3}", zoom.clamp(-1.0, 3.0)))
+    }
+
+    fn set_video_rotate(&mut self, degrees: i32) -> Result<()> {
+        let deg = degrees.rem_euclid(360);
+        self.set_prop("video-rotate", &deg.to_string())
+    }
+
+    fn set_deinterlace(&mut self, enabled: bool) -> Result<()> {
+        self.set_prop("deinterlace", if enabled { "yes" } else { "no" })
+    }
+
+    fn set_ab_loop(&mut self, a: Option<f64>, b: Option<f64>) -> Result<()> {
+        match a {
+            Some(v) => self.set_prop("ab-loop-a", &format!("{:.3}", v.max(0.0)))?,
+            None => self.set_prop("ab-loop-a", "no")?,
+        }
+        match b {
+            Some(v) => self.set_prop("ab-loop-b", &format!("{:.3}", v.max(0.0)))?,
+            None => self.set_prop("ab-loop-b", "no")?,
+        }
+        Ok(())
+    }
+
+    fn frame_step(&mut self, forward: bool) -> Result<()> {
+        self.run_command(&[if forward { "frame-step" } else { "frame-back-step" }])
+    }
+
+    fn screenshot(&mut self, path: &str, mode: ScreenshotMode) -> Result<()> {
+        self.run_command(&["screenshot-to-file", path, mode.mpv_value()])
+    }
+
+    fn set_chapter(&mut self, index: i64) -> Result<()> {
+        self.set_prop("chapter", &index.max(0).to_string())
+    }
+
+    fn set_raw_option(&mut self, key: &str, value: &str) -> Result<()> {
+        self.set_prop(key, value)
     }
 }
 
@@ -660,6 +768,34 @@ fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, t
                         let tracks = parse_track_list_json(&json);
                         let _ = tx.try_send(PlayerEvent::TracksUpdated(tracks));
                     }
+                    OBS_VIDEO_CODEC if prop.format == MPV_FORMAT_STRING => {
+                        let ptr = unsafe { *(prop.data as *const *const c_char) };
+                        let val = unsafe { cstr_to_string(ptr) };
+                        let _ = tx.try_send(PlayerEvent::VideoCodecChanged(
+                            (!val.is_empty()).then_some(val),
+                        ));
+                    }
+                    OBS_AUDIO_CODEC if prop.format == MPV_FORMAT_STRING => {
+                        let ptr = unsafe { *(prop.data as *const *const c_char) };
+                        let val = unsafe { cstr_to_string(ptr) };
+                        let _ = tx.try_send(PlayerEvent::AudioCodecChanged(
+                            (!val.is_empty()).then_some(val),
+                        ));
+                    }
+                    OBS_FPS if prop.format == MPV_FORMAT_DOUBLE => {
+                        let fps = unsafe { *(prop.data as *const f64) };
+                        let _ = tx.try_send(PlayerEvent::FpsChanged(fps));
+                    }
+                    OBS_CHAPTER_LIST if prop.format == MPV_FORMAT_STRING => {
+                        let ptr = unsafe { *(prop.data as *const *const c_char) };
+                        let json = unsafe { cstr_to_string(ptr) };
+                        let chapters = parse_chapter_list_json(&json);
+                        let _ = tx.try_send(PlayerEvent::ChaptersUpdated(chapters));
+                    }
+                    OBS_CHAPTER if prop.format == MPV_FORMAT_INT64 => {
+                        let idx = unsafe { *(prop.data as *const i64) };
+                        let _ = tx.try_send(PlayerEvent::ChapterChanged(idx));
+                    }
                     _ => {}
                 }
             }
@@ -708,6 +844,23 @@ pub(crate) fn parse_track_list_json(json: &str) -> Vec<TrackInfo> {
                 selected: e.selected,
                 external: e.external,
             })
+        })
+        .collect()
+}
+
+pub(crate) fn parse_chapter_list_json(json: &str) -> Vec<ChapterInfo> {
+    let Ok(raw) = serde_json::from_str::<Vec<MpvChapterEntry>>(json) else {
+        return Vec::new();
+    };
+    raw.into_iter()
+        .enumerate()
+        .map(|(i, c)| ChapterInfo {
+            index: i as i64,
+            title: c
+                .title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| format!("فصل {}", i + 1)),
+            time_secs: c.time.max(0.0),
         })
         .collect()
 }

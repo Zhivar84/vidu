@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod config;
+pub mod controls;
 pub mod error;
 pub mod media;
 pub mod playlist;
@@ -11,6 +12,10 @@ pub mod mpv_backend;
 
 pub use backend::{MockBackend, PlaybackBackend};
 pub use config::{UiLanguage, ViduConfig};
+pub use controls::{
+    default_screenshot_path, load_mpv_conf, parse_mpv_conf, AbLoop, AspectRatio, AudioEqPreset,
+    ChapterInfo, HwdecMode, ScreenshotMode, SleepTimer, SubtitleStyle, VideoColor, EQ_BANDS_HZ,
+};
 pub use error::{Result, ViduError};
 pub use media::{
     all_media_extensions, classify_source, discover_sibling_subtitles, display_title, MediaKind,
@@ -34,6 +39,7 @@ pub struct ViduPlayer {
     pub snapshot: PlayerSnapshot,
     pub playlist: Playlist,
     pub config: ViduConfig,
+    sleep_timer: SleepTimer,
     diagnostic: String,
 }
 
@@ -70,6 +76,7 @@ impl ViduPlayer {
             snapshot,
             playlist: Playlist::new(),
             config,
+            sleep_timer: SleepTimer::default(),
             diagnostic,
         }
     }
@@ -447,6 +454,205 @@ impl ViduPlayer {
         self.backend.set_video_window(handle)
     }
 
+    pub fn set_aspect_ratio(&mut self, ratio: AspectRatio) -> Result<()> {
+        self.backend.set_aspect_ratio(ratio)?;
+        self.snapshot.aspect_ratio = ratio;
+        Ok(())
+    }
+
+    pub fn cycle_aspect_ratio(&mut self) -> Result<AspectRatio> {
+        let next = self.snapshot.aspect_ratio.next();
+        self.set_aspect_ratio(next)?;
+        Ok(next)
+    }
+
+    pub fn set_hwdec_mode(&mut self, mode: HwdecMode) -> Result<()> {
+        self.backend.set_hwdec_mode(mode)?;
+        self.snapshot.hwdec_mode = mode;
+        self.config.hwdec_enabled = mode != HwdecMode::Software;
+        Ok(())
+    }
+
+    pub fn cycle_hwdec_mode(&mut self) -> Result<HwdecMode> {
+        let next = self.snapshot.hwdec_mode.next();
+        self.set_hwdec_mode(next)?;
+        Ok(next)
+    }
+
+    pub fn set_audio_eq(&mut self, preset: AudioEqPreset) -> Result<()> {
+        self.backend.set_audio_eq(&preset)?;
+        self.snapshot.audio_eq = preset;
+        Ok(())
+    }
+
+    pub fn cycle_audio_eq(&mut self) -> Result<AudioEqPreset> {
+        let next = self.snapshot.audio_eq.next();
+        self.set_audio_eq(next.clone())?;
+        Ok(next)
+    }
+
+    pub fn set_audio_delay(&mut self, secs: f64) -> Result<()> {
+        let clamped = secs.clamp(-30.0, 30.0);
+        self.backend.set_audio_delay(clamped)?;
+        self.snapshot.audio_delay_secs = clamped;
+        Ok(())
+    }
+
+    pub fn adjust_sub_scale(&mut self, delta: f64) -> Result<f64> {
+        self.snapshot.sub_style.scale = (self.snapshot.sub_style.scale + delta).clamp(0.4, 3.0);
+        self.backend.set_subtitle_style(&self.snapshot.sub_style)?;
+        Ok(self.snapshot.sub_style.scale)
+    }
+
+    pub fn adjust_sub_delay(&mut self, delta_secs: f64) -> Result<f64> {
+        self.snapshot.sub_style.delay_secs =
+            (self.snapshot.sub_style.delay_secs + delta_secs).clamp(-30.0, 30.0);
+        self.backend.set_subtitle_style(&self.snapshot.sub_style)?;
+        Ok(self.snapshot.sub_style.delay_secs)
+    }
+
+    pub fn set_subtitle_font(&mut self, font: Option<String>) -> Result<()> {
+        self.snapshot.sub_style.font = font;
+        self.backend.set_subtitle_style(&self.snapshot.sub_style)
+    }
+
+    pub fn set_video_color(&mut self, color: VideoColor) -> Result<()> {
+        self.backend.set_video_color(color)?;
+        self.snapshot.video_color = color;
+        Ok(())
+    }
+
+    pub fn adjust_brightness(&mut self, delta: i32) -> Result<i32> {
+        let mut c = self.snapshot.video_color;
+        c.brightness = (c.brightness + delta).clamp(-100, 100);
+        self.set_video_color(c)?;
+        Ok(c.brightness)
+    }
+
+    pub fn adjust_contrast(&mut self, delta: i32) -> Result<i32> {
+        let mut c = self.snapshot.video_color;
+        c.contrast = (c.contrast + delta).clamp(-100, 100);
+        self.set_video_color(c)?;
+        Ok(c.contrast)
+    }
+
+    pub fn adjust_saturation(&mut self, delta: i32) -> Result<i32> {
+        let mut c = self.snapshot.video_color;
+        c.saturation = (c.saturation + delta).clamp(-100, 100);
+        self.set_video_color(c)?;
+        Ok(c.saturation)
+    }
+
+    pub fn reset_video_color(&mut self) -> Result<()> {
+        self.set_video_color(VideoColor::default())
+    }
+
+    pub fn adjust_video_zoom(&mut self, delta: f64) -> Result<f64> {
+        let next = (self.snapshot.video_zoom + delta).clamp(-1.0, 3.0);
+        self.backend.set_video_zoom(next)?;
+        self.snapshot.video_zoom = next;
+        Ok(next)
+    }
+
+    pub fn cycle_video_rotate(&mut self) -> Result<i32> {
+        let next = (self.snapshot.video_rotate + 90).rem_euclid(360);
+        self.backend.set_video_rotate(next)?;
+        self.snapshot.video_rotate = next;
+        Ok(next)
+    }
+
+    pub fn toggle_deinterlace(&mut self) -> Result<bool> {
+        let next = !self.snapshot.deinterlace;
+        self.backend.set_deinterlace(next)?;
+        self.snapshot.deinterlace = next;
+        Ok(next)
+    }
+
+    pub fn toggle_ontop(&mut self) -> bool {
+        self.snapshot.ontop = !self.snapshot.ontop;
+        self.snapshot.ontop
+    }
+
+    pub fn toggle_shuffle(&mut self) -> bool {
+        self.snapshot.shuffle = !self.snapshot.shuffle;
+        self.snapshot.shuffle
+    }
+
+    pub fn cycle_ab_loop(&mut self) -> Result<&'static str> {
+        let msg = self.snapshot.ab_loop.cycle(self.snapshot.position_secs);
+        self.backend
+            .set_ab_loop(self.snapshot.ab_loop.a, self.snapshot.ab_loop.b)?;
+        Ok(msg)
+    }
+
+    pub fn clear_ab_loop(&mut self) -> Result<()> {
+        self.snapshot.ab_loop.clear();
+        self.backend.set_ab_loop(None, None)
+    }
+
+    pub fn set_sleep_timer_minutes(&mut self, minutes: u64) {
+        self.sleep_timer.set_minutes(minutes);
+        self.snapshot.sleep_remaining_secs = self.sleep_timer.remaining_secs();
+    }
+
+    pub fn cycle_sleep_timer(&mut self) -> u64 {
+        let next = match self.snapshot.sleep_remaining_secs {
+            None => 15,
+            Some(s) if s > 50 * 60 => 0,
+            Some(s) if s > 25 * 60 => 60,
+            Some(_) => 30,
+        };
+        self.set_sleep_timer_minutes(next);
+        next
+    }
+
+    pub fn frame_step(&mut self, forward: bool) -> Result<()> {
+        self.backend.frame_step(forward)
+    }
+
+    pub fn take_screenshot(&mut self, mode: ScreenshotMode) -> Result<std::path::PathBuf> {
+        let path = default_screenshot_path(&self.snapshot.title, self.snapshot.position_secs);
+        self.backend.screenshot(&path.to_string_lossy(), mode)?;
+        Ok(path)
+    }
+
+    pub fn next_chapter(&mut self) -> Result<Option<ChapterInfo>> {
+        if self.snapshot.chapters.is_empty() {
+            return Ok(None);
+        }
+        let target_idx = (self.snapshot.current_chapter + 1)
+            .clamp(0, self.snapshot.chapters.len() as i64 - 1);
+        let ch = self.snapshot.chapters[target_idx as usize].clone();
+        self.backend.set_chapter(target_idx)?;
+        let _ = self.seek_absolute(ch.time_secs);
+        self.snapshot.current_chapter = target_idx;
+        Ok(Some(ch))
+    }
+
+    pub fn prev_chapter(&mut self) -> Result<Option<ChapterInfo>> {
+        if self.snapshot.chapters.is_empty() {
+            return Ok(None);
+        }
+        let target_idx = (self.snapshot.current_chapter - 1)
+            .clamp(0, self.snapshot.chapters.len() as i64 - 1);
+        let ch = self.snapshot.chapters[target_idx as usize].clone();
+        self.backend.set_chapter(target_idx)?;
+        let _ = self.seek_absolute(ch.time_secs);
+        self.snapshot.current_chapter = target_idx;
+        Ok(Some(ch))
+    }
+
+    pub fn import_mpv_conf(&mut self, path: &Path) -> Result<usize> {
+        let pairs = load_mpv_conf(path)?;
+        let mut applied = 0usize;
+        for (k, v) in pairs {
+            if self.backend.set_raw_option(&k, &v).is_ok() {
+                applied += 1;
+            }
+        }
+        Ok(applied)
+    }
+
     /// Drives simulated backends and drains pending events into [`PlayerSnapshot`].
     /// Returns the drained events (capped per poll to keep frame times predictable).
     pub fn poll_events(&mut self) -> Vec<PlayerEvent> {
@@ -491,6 +697,11 @@ impl ViduPlayer {
                     self.snapshot.video_height = *height;
                 }
                 PlayerEvent::HwdecChanged(hwdec) => self.snapshot.hwdec_active = hwdec.clone(),
+                PlayerEvent::VideoCodecChanged(c) => self.snapshot.video_codec = c.clone(),
+                PlayerEvent::AudioCodecChanged(c) => self.snapshot.audio_codec = c.clone(),
+                PlayerEvent::FpsChanged(fps) => self.snapshot.fps = *fps,
+                PlayerEvent::ChaptersUpdated(chs) => self.snapshot.chapters = chs.clone(),
+                PlayerEvent::ChapterChanged(idx) => self.snapshot.current_chapter = *idx,
                 PlayerEvent::TracksUpdated(tracks) => {
                     self.snapshot.selected_audio_track = tracks
                         .iter()
@@ -517,6 +728,18 @@ impl ViduPlayer {
         if advance_eof {
             if let Some(next_src) = self.playlist.advance_next(true).map(|i| i.source.clone()) {
                 let _ = self.open_internal(&next_src);
+            }
+        }
+
+        // Enforce sleep timer & A-B loop cleanly for mock/all backends.
+        self.snapshot.sleep_remaining_secs = self.sleep_timer.remaining_secs();
+        if self.sleep_timer.check_expired() {
+            let _ = self.pause();
+            self.snapshot.sleep_remaining_secs = None;
+        }
+        if let (Some(a), Some(b)) = (self.snapshot.ab_loop.a, self.snapshot.ab_loop.b) {
+            if b > a && self.snapshot.position_secs >= b && self.snapshot.status == PlaybackStatus::Playing {
+                let _ = self.seek_absolute(a);
             }
         }
 
@@ -759,5 +982,58 @@ mod tests {
         cfg.save_resume_position("c.mkv", 75.0, 120.0);
         assert_eq!(cfg.get_resume_position("a.mkv"), None);
         assert_eq!(cfg.get_resume_position("c.mkv"), Some(75.0));
+    }
+
+    #[test]
+    fn audio_eq_presets_and_mpv_conf_parser() {
+        assert_eq!(AudioEqPreset::Off.mpv_af_string(), "");
+        assert!(AudioEqPreset::BassBoost.mpv_af_string().contains("equalizer=f=31"));
+        assert!(AudioEqPreset::NightMode.mpv_af_string().contains("dynaudnorm"));
+
+        let conf = "# comment\n--hwdec=auto-safe\nvo=gpu-next\nkeep-open\n[profile]\n";
+        let pairs = parse_mpv_conf(conf);
+        assert_eq!(
+            pairs,
+            vec![
+                ("hwdec".into(), "auto-safe".into()),
+                ("vo".into(), "gpu-next".into()),
+                ("keep-open".into(), "yes".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn ab_loop_aspect_chapters_and_sleep_timer() {
+        let mut ab = AbLoop::default();
+        assert!(!ab.is_active());
+        ab.cycle(10.0);
+        assert_eq!(ab.a, Some(10.0));
+        ab.cycle(25.0);
+        assert!(ab.is_active());
+        ab.cycle(30.0);
+        assert!(!ab.is_active());
+
+        let mut p = ViduPlayer::new(ViduConfig::default(), true);
+        p.open("movie.mkv").unwrap();
+        let _ = p.poll_events();
+        assert_eq!(p.cycle_aspect_ratio().unwrap(), AspectRatio::Ratio16x9);
+        assert_eq!(p.cycle_video_rotate().unwrap(), 90);
+        assert_eq!(p.adjust_brightness(10).unwrap(), 10);
+        p.reset_video_color().unwrap();
+        assert!(p.snapshot.video_color.is_neutral());
+        assert_eq!(p.snapshot.chapters.len(), 3);
+        let ch = p.next_chapter().unwrap().unwrap();
+        assert_eq!(ch.index, 1);
+        assert_eq!(p.cycle_sleep_timer(), 15);
+    }
+
+    #[cfg(feature = "mpv")]
+    #[test]
+    fn parses_mpv_chapter_list_json() {
+        let json = r#"[{"title":"Intro","time":0.0},{"title":"Act 1","time":95.5}]"#;
+        let chs = mpv_backend::parse_chapter_list_json(json);
+        assert_eq!(chs.len(), 2);
+        assert_eq!(chs[1].title, "Act 1");
+        assert!((chs[1].time_secs - 95.5).abs() < 0.01);
     }
 }

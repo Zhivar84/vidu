@@ -42,10 +42,15 @@ jobs:
             target/release/libvidu_ffi.so
             crates/vidu-ffi/include/vidu.h
 
-  ffi-android:
+  android-apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
@@ -54,19 +59,33 @@ jobs:
         id: setup-ndk
         with:
           ndk-version: r27c
-      - run: cargo install cargo-ndk --locked
-      - run: cargo ndk -t arm64-v8a -t armeabi-v7a -o apps/android/app/src/main/jniLibs build -p vidu-ffi --profile mobile
+      - name: Build Rust FFI for Android ABIs
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          cargo install cargo-ndk --locked
+          cargo ndk -t arm64-v8a -t armeabi-v7a -o apps/android/app/src/main/jniLibs build -p vidu-ffi --profile mobile
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build Debug APK
+        working-directory: apps/android
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          yes | sdkmanager "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          gradle :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: vidu-android-jniLibs
+          name: vidu-android-apk
           path: |
+            apps/android/app/build/outputs/apk/debug/*.apk
             apps/android/app/src/main/jniLibs/**
             crates/vidu-ffi/include/vidu.h
 
-  ffi-ios:
-    runs-on: macos-latest
+  ios-swiftui:
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -75,6 +94,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p vidu-ffi --profile mobile --target aarch64-apple-ios
       - run: cargo build -p vidu-ffi --profile mobile --target aarch64-apple-ios-sim
+      - name: Typecheck SwiftUI shell against vidu.h
+        run: |
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun swiftc -typecheck \
+            -target arm64-apple-ios16.0-simulator \
+            -sdk "$SDK" \
+            -import-objc-header apps/ios/ViduApp/Vidu-Bridging-Header.h \
+            apps/ios/ViduApp/ViduPlayerStore.swift \
+            apps/ios/ViduApp/ContentView.swift
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-ios-staticlib

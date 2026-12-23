@@ -82,6 +82,23 @@ int32_t vidu_add_subtitle(ViduHandle *handle, const char *path_utf8);
 /* Binds a native video surface/window handle (HWND / XID / ANativeWindow* / UIView*). */
 int32_t vidu_set_video_window(ViduHandle *handle, uintptr_t native_handle);
 
+/* Advanced mpv-style playback controls. */
+int32_t vidu_cycle_aspect_ratio(ViduHandle *handle);
+int32_t vidu_cycle_hwdec(ViduHandle *handle);
+int32_t vidu_cycle_audio_eq(ViduHandle *handle);
+int32_t vidu_set_audio_delay(ViduHandle *handle, double secs);
+int32_t vidu_adjust_sub_scale(ViduHandle *handle, double delta);
+int32_t vidu_adjust_sub_delay(ViduHandle *handle, double delta_secs);
+int32_t vidu_set_video_zoom(ViduHandle *handle, double delta_zoom);
+int32_t vidu_cycle_video_rotate(ViduHandle *handle);
+int32_t vidu_toggle_deinterlace(ViduHandle *handle);
+int32_t vidu_cycle_ab_loop(ViduHandle *handle);
+int32_t vidu_frame_step(ViduHandle *handle, int32_t forward);
+int32_t vidu_next_chapter(ViduHandle *handle);
+int32_t vidu_prev_chapter(ViduHandle *handle);
+int32_t vidu_set_sleep_timer_minutes(ViduHandle *handle, uint64_t minutes);
+int32_t vidu_screenshot(ViduHandle *handle, int32_t include_subtitles);
+
 /* Drains backend events and fills out_snapshot. Call on UI tick (~30-60 Hz or on event). */
 int32_t vidu_poll_snapshot(ViduHandle *handle, ViduSnapshot *out_snapshot);
 

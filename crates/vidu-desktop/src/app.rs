@@ -9,11 +9,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use vidu_core::{
-    format_timestamp, MemoryProfile, PlaybackStatus, RepeatMode, TrackKind, ViduConfig, ViduPlayer,
+    format_timestamp, MemoryProfile, PlaybackStatus, RepeatMode, ScreenshotMode, TrackKind,
+    ViduConfig, ViduPlayer,
 };
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{Fullscreen, Window};
+use winit::window::{Fullscreen, Window, WindowLevel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActivePopup {
@@ -21,6 +22,27 @@ enum ActivePopup {
     AudioTracks,
     SubTracks,
     UrlInput,
+    ProControls,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProAction {
+    Aspect,
+    Hwdec,
+    AudioEq,
+    SubScaleDown,
+    SubScaleUp,
+    SubDelayDown,
+    SubDelayUp,
+    AudioDelayDown,
+    AudioDelayUp,
+    Rotate,
+    Deinterlace,
+    AlwaysOnTop,
+    AbLoop,
+    SleepTimer,
+    Screenshot,
+    ResetColor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +50,7 @@ enum HitTarget {
     None,
     OpenBtn,
     UrlBtn,
+    ProBtn,
     ProfilePill,
     AudioOnlyPill,
     PlaylistToggle,
@@ -47,6 +70,7 @@ enum HitTarget {
     RepeatBtn,
     PlaylistItem(usize),
     PopupItem(Option<i64>),
+    ProActionItem(ProAction),
     UrlSubmit,
     UrlCancel,
     UrlPaste,
@@ -60,6 +84,7 @@ struct Layout {
     drawer: Rect,
     open_btn: Rect,
     url_btn: Rect,
+    pro_btn: Rect,
     profile_pill: Rect,
     audio_only_pill: Rect,
     playlist_btn: Rect,
@@ -78,6 +103,7 @@ struct Layout {
     repeat_btn: Rect,
     popup_rect: Rect,
     popup_items: Vec<(Rect, Option<i64>, String, bool)>,
+    pro_items: Vec<(Rect, ProAction, String, bool)>,
     drawer_items: Vec<(Rect, Rect, usize)>,
     url_modal: Rect,
     url_submit_btn: Rect,
@@ -99,6 +125,7 @@ pub struct ViduApp {
     dragging_seek: bool,
     dragging_vol: bool,
     show_drawer: bool,
+    show_stats: bool,
     popup: ActivePopup,
     url_buffer: String,
     fullscreen: bool,
@@ -156,6 +183,7 @@ impl ViduApp {
             dragging_seek: false,
             dragging_vol: false,
             show_drawer: true,
+            show_stats: false,
             popup: ActivePopup::None,
             url_buffer: String::new(),
             fullscreen: false,
@@ -361,6 +389,17 @@ impl ViduApp {
                 }
             }
             Key::Named(NamedKey::F11) => self.toggle_fullscreen(),
+            Key::Named(NamedKey::F12) => self.capture_screenshot(),
+            Key::Named(NamedKey::PageDown) => {
+                if let Ok(Some(ch)) = self.player.next_chapter() {
+                    self.show_toast(format!("فصل {}: {}", ch.index + 1, ch.title));
+                }
+            }
+            Key::Named(NamedKey::PageUp) => {
+                if let Ok(Some(ch)) = self.player.prev_chapter() {
+                    self.show_toast(format!("فصل {}: {}", ch.index + 1, ch.title));
+                }
+            }
             Key::Character(c) => match c.to_ascii_lowercase().as_str() {
                 "v" if ctrl => {
                     if let Some(clip) = read_clipboard_text() {
@@ -369,6 +408,97 @@ impl ViduApp {
                             self.open_source(trimmed);
                         }
                     }
+                }
+                "s" if ctrl => self.capture_screenshot(),
+                "q" => {
+                    let _ = self.player.save_state();
+                    self.wants_exit = true;
+                }
+                "i" => {
+                    self.show_stats = !self.show_stats;
+                }
+                "e" => {
+                    self.popup = if self.popup == ActivePopup::ProControls {
+                        ActivePopup::None
+                    } else {
+                        ActivePopup::ProControls
+                    };
+                }
+                "v" => {
+                    if let Ok(a) = self.player.cycle_aspect_ratio() {
+                        self.show_toast(format!("نسبت تصویر: {}", a.label_fa()));
+                    }
+                }
+                "h" => {
+                    if let Ok(h) = self.player.cycle_hwdec_mode() {
+                        self.show_toast(format!("دیکدر: {}", h.label_fa()));
+                    }
+                }
+                "g" => {
+                    if let Ok(eq) = self.player.cycle_audio_eq() {
+                        self.show_toast(format!("اکولایزر: {}", eq.label_fa()));
+                    }
+                }
+                "b" => {
+                    if let Ok(msg) = self.player.cycle_ab_loop() {
+                        self.show_toast(msg);
+                    }
+                }
+                "t" => {
+                    let ontop = self.player.toggle_ontop();
+                    self.window.set_window_level(if ontop {
+                        WindowLevel::AlwaysOnTop
+                    } else {
+                        WindowLevel::Normal
+                    });
+                    self.show_toast(if ontop {
+                        "همیشه رو: فعال"
+                    } else {
+                        "همیشه رو: خاموش"
+                    });
+                }
+                "d" => {
+                    if let Ok(on) = self.player.toggle_deinterlace() {
+                        self.show_toast(if on {
+                            "Deinterlace: فعال"
+                        } else {
+                            "Deinterlace: خاموش"
+                        });
+                    }
+                }
+                "z" => {
+                    if shift {
+                        if let Ok(v) = self.player.adjust_sub_scale(-0.1) {
+                            self.show_toast(format!("اندازه زیرنویس: {v:.1}x"));
+                        }
+                    } else if let Ok(v) = self.player.adjust_sub_delay(-0.1) {
+                        self.show_toast(format!("تاخیر زیرنویس: {v:+.1}s"));
+                    }
+                }
+                "x" => {
+                    if shift {
+                        if let Ok(v) = self.player.adjust_sub_scale(0.1) {
+                            self.show_toast(format!("اندازه زیرنویس: {v:.1}x"));
+                        }
+                    } else if let Ok(v) = self.player.adjust_sub_delay(0.1) {
+                        self.show_toast(format!("تاخیر زیرنویس: {v:+.1}s"));
+                    }
+                }
+                "=" | "+" => {
+                    if let Ok(z) = self.player.adjust_video_zoom(0.1) {
+                        self.show_toast(format!("بزرگنمایی: {z:+.1}"));
+                    }
+                }
+                "-" => {
+                    if let Ok(z) = self.player.adjust_video_zoom(-0.1) {
+                        self.show_toast(format!("بزرگنمایی: {z:+.1}"));
+                    }
+                }
+                "." => {
+                    let _ = self.player.frame_step(true);
+                }
+                "," => {
+                    let _ = self.player.frame_step(false);
                 }
                 "u" => {
                     self.url_buffer.clear();
@@ -425,6 +555,111 @@ impl ViduApp {
         }
     }
 
+    fn capture_screenshot(&mut self) {
+        match self.player.take_screenshot(ScreenshotMode::Subtitles) {
+            Ok(path) => self.show_toast(format!("اسکرین‌شات ذخیره شد: {}", path.display())),
+            Err(e) => self.show_toast(format!("خطا در اسکرین‌شات: {e}")),
+        }
+    }
+
+    fn run_pro_action(&mut self, action: ProAction) {
+        match action {
+            ProAction::Aspect => {
+                if let Ok(a) = self.player.cycle_aspect_ratio() {
+                    self.show_toast(format!("نسبت تصویر: {}", a.label_fa()));
+                }
+            }
+            ProAction::Hwdec => {
+                if let Ok(h) = self.player.cycle_hwdec_mode() {
+                    self.show_toast(format!("دیکدر: {}", h.label_fa()));
+                }
+            }
+            ProAction::AudioEq => {
+                if let Ok(eq) = self.player.cycle_audio_eq() {
+                    self.show_toast(format!("اکولایزر: {}", eq.label_fa()));
+                }
+            }
+            ProAction::SubScaleDown => {
+                if let Ok(v) = self.player.adjust_sub_scale(-0.1) {
+                    self.show_toast(format!("اندازه زیرنویس: {v:.1}x"));
+                }
+            }
+            ProAction::SubScaleUp => {
+                if let Ok(v) = self.player.adjust_sub_scale(0.1) {
+                    self.show_toast(format!("اندازه زیرنویس: {v:.1}x"));
+                }
+            }
+            ProAction::SubDelayDown => {
+                if let Ok(v) = self.player.adjust_sub_delay(-0.5) {
+                    self.show_toast(format!("تاخیر زیرنویس: {v:+.1}s"));
+                }
+            }
+            ProAction::SubDelayUp => {
+                if let Ok(v) = self.player.adjust_sub_delay(0.5) {
+                    self.show_toast(format!("تاخیر زیرنویس: {v:+.1}s"));
+                }
+            }
+            ProAction::AudioDelayDown => {
+                let next = self.player.snapshot.audio_delay_secs - 0.1;
+                if let Ok(()) = self.player.set_audio_delay(next) {
+                    self.show_toast(format!("تاخیر صدا: {next:+.1}s"));
+                }
+            }
+            ProAction::AudioDelayUp => {
+                let next = self.player.snapshot.audio_delay_secs + 0.1;
+                if let Ok(()) = self.player.set_audio_delay(next) {
+                    self.show_toast(format!("تاخیر صدا: {next:+.1}s"));
+                }
+            }
+            ProAction::Rotate => {
+                if let Ok(deg) = self.player.cycle_video_rotate() {
+                    self.show_toast(format!("چرخش تصویر: {deg}°"));
+                }
+            }
+            ProAction::Deinterlace => {
+                if let Ok(on) = self.player.toggle_deinterlace() {
+                    self.show_toast(if on {
+                        "Deinterlace: فعال"
+                    } else {
+                        "Deinterlace: خاموش"
+                    });
+                }
+            }
+            ProAction::AlwaysOnTop => {
+                let ontop = self.player.toggle_ontop();
+                self.window.set_window_level(if ontop {
+                    WindowLevel::AlwaysOnTop
+                } else {
+                    WindowLevel::Normal
+                });
+                self.show_toast(if ontop {
+                    "همیشه رو: فعال"
+                } else {
+                    "همیشه رو: خاموش"
+                });
+            }
+            ProAction::AbLoop => {
+                if let Ok(msg) = self.player.cycle_ab_loop() {
+                    self.show_toast(msg);
+                }
+            }
+            ProAction::SleepTimer => {
+                let mins = self.player.cycle_sleep_timer();
+                if mins == 0 {
+                    self.show_toast("تایمر خواب خاموش شد");
+                } else {
+                    self.show_toast(format!("تایمر خواب: {mins} دقیقه"));
+                }
+            }
+            ProAction::Screenshot => self.capture_screenshot(),
+            ProAction::ResetColor => {
+                let _ = self.player.reset_video_color();
+                let _ = self.player.adjust_video_zoom(-self.player.snapshot.video_zoom);
+                self.show_toast("تنظیمات رنگ و زوم بازنشانی شد");
+            }
+        }
+    }
+
     fn toggle_fullscreen(&mut self) {
         self.fullscreen = !self.fullscreen;
         if self.fullscreen {
@@ -437,6 +672,16 @@ impl ViduApp {
 
     fn handle_click(&mut self, target: HitTarget) {
         match target {
+            HitTarget::ProActionItem(act) => {
+                self.run_pro_action(act);
+            }
+            HitTarget::ProBtn => {
+                self.popup = if self.popup == ActivePopup::ProControls {
+                    ActivePopup::None
+                } else {
+                    ActivePopup::ProControls
+                };
+            }
             HitTarget::UrlSubmit => {
                 let url = self.url_buffer.trim().to_string();
                 self.url_buffer.clear();
@@ -631,8 +876,9 @@ impl ViduApp {
             self.layout.playlist_btn = Rect::new(w - 48.0, py, 34.0, ph);
             self.layout.open_btn = Rect::new(w - 142.0, py, 86.0, ph);
             self.layout.url_btn = Rect::new(w - 208.0, py, 58.0, ph);
-            self.layout.audio_only_pill = Rect::new(w - 310.0, py, 94.0, ph);
-            self.layout.profile_pill = Rect::new(w - 442.0, py, 124.0, ph);
+            self.layout.pro_btn = Rect::new(w - 274.0, py, 58.0, ph);
+            self.layout.audio_only_pill = Rect::new(w - 376.0, py, 94.0, ph);
+            self.layout.profile_pill = Rect::new(w - 508.0, py, 124.0, ph);
 
             // Seekbar
             let pad = 24.0;
@@ -661,6 +907,7 @@ impl ViduApp {
             self.layout.playlist_btn = Rect::default();
             self.layout.open_btn = Rect::default();
             self.layout.url_btn = Rect::default();
+            self.layout.pro_btn = Rect::default();
             self.layout.audio_only_pill = Rect::default();
             self.layout.profile_pill = Rect::default();
             self.layout.seekbar = Rect::default();
@@ -697,13 +944,51 @@ impl ViduApp {
 
         // Popups / URL input modal
         self.layout.popup_items.clear();
+        self.layout.pro_items.clear();
         self.layout.popup_rect = Rect::default();
         self.layout.url_modal = Rect::default();
         self.layout.url_submit_btn = Rect::default();
         self.layout.url_cancel_btn = Rect::default();
         self.layout.url_paste_btn = Rect::default();
 
-        if self.popup == ActivePopup::UrlInput {
+        if self.popup == ActivePopup::ProControls && hud_visible {
+            let s = &self.player.snapshot;
+            let entries: Vec<(ProAction, String, bool)> = vec![
+                (ProAction::Aspect, format!("نسبت تصویر: {}", s.aspect_ratio.label_fa()), s.aspect_ratio != vidu_core::AspectRatio::Auto),
+                (ProAction::Hwdec, format!("دیکدر: {}", s.hwdec_mode.label_en()), s.hwdec_mode != vidu_core::HwdecMode::Software),
+                (ProAction::AudioEq, format!("اکولایزر: {}", s.audio_eq.label_fa()), !matches!(s.audio_eq, vidu_core::AudioEqPreset::Off)),
+                (ProAction::AbLoop, if s.ab_loop.is_active() { "حلقه A–B: فعال".into() } else { "حلقه A–B: ثبت/تغییر".into() }, s.ab_loop.a.is_some()),
+                (ProAction::SubScaleDown, format!("اندازه زیرنویس − ({:.1}x)", s.sub_style.scale), false),
+                (ProAction::SubScaleUp, format!("اندازه زیرنویس + ({:.1}x)", s.sub_style.scale), false),
+                (ProAction::SubDelayDown, format!("تاخیر زیرنویس −0.5s ({:+.1}s)", s.sub_style.delay_secs), s.sub_style.delay_secs.abs() > 0.05),
+                (ProAction::SubDelayUp, format!("تاخیر زیرنویس +0.5s ({:+.1}s)", s.sub_style.delay_secs), s.sub_style.delay_secs.abs() > 0.05),
+                (ProAction::AudioDelayDown, format!("تاخیر صدا −0.1s ({:+.1}s)", s.audio_delay_secs), s.audio_delay_secs.abs() > 0.05),
+                (ProAction::AudioDelayUp, format!("تاخیر صدا +0.1s ({:+.1}s)", s.audio_delay_secs), s.audio_delay_secs.abs() > 0.05),
+                (ProAction::Rotate, format!("چرخش تصویر: {}°", s.video_rotate), s.video_rotate != 0),
+                (ProAction::Deinterlace, format!("Deinterlace: {}", if s.deinterlace { "روشن" } else { "خاموش" }), s.deinterlace),
+                (ProAction::AlwaysOnTop, format!("همیشه رو: {}", if s.ontop { "روشن" } else { "خاموش" }), s.ontop),
+                (ProAction::SleepTimer, match s.sleep_remaining_secs { Some(rem) => format!("تایمر خواب: {}m", (rem + 59) / 60), None => "تایمر خواب: خاموش".into() }, s.sleep_remaining_secs.is_some()),
+                (ProAction::Screenshot, "اسکرین‌شات PNG (F12)".into(), false),
+                (ProAction::ResetColor, "بازنشانی رنگ و زوم".into(), false),
+            ];
+            let cols = 2usize;
+            let rows = (entries.len() + 1) / cols;
+            let cell_w = 216.0;
+            let cell_h = 34.0;
+            let gap = 8.0;
+            let pw = cols as f32 * cell_w + (cols as f32 + 1.0) * gap;
+            let ph = rows as f32 * (cell_h + gap) + gap + 30.0;
+            let px = (self.layout.pro_btn.right() - pw * 0.5).clamp(12.0, (w - pw - 12.0).max(12.0));
+            let py = header_h + 10.0;
+            self.layout.popup_rect = Rect::new(px, py, pw, ph);
+            for (idx, (act, label, active)) in entries.into_iter().enumerate() {
+                let col = (idx % cols) as f32;
+                let row = (idx / cols) as f32;
+                let rx = px + gap + col * (cell_w + gap);
+                let ry = py + 30.0 + gap + row * (cell_h + gap);
+                self.layout.pro_items.push((Rect::new(rx, ry, cell_w, cell_h), act, label, active));
+            }
+        } else if self.popup == ActivePopup::UrlInput {
             let mw = (w - 64.0).clamp(320.0, 560.0);
             let mh = 166.0;
             let mx = (w - mw) * 0.5;
@@ -755,6 +1040,14 @@ impl ViduApp {
     }
 
     fn hit_test(&self, px: f32, py: f32) -> HitTarget {
+        if self.popup == ActivePopup::ProControls && self.layout.popup_rect.contains(px, py) {
+            for (r, act, _, _) in &self.layout.pro_items {
+                if r.contains(px, py) {
+                    return HitTarget::ProActionItem(*act);
+                }
+            }
+            return HitTarget::None;
+        }
         if self.popup == ActivePopup::UrlInput {
             if self.layout.url_submit_btn.contains(px, py) {
                 return HitTarget::UrlSubmit;
@@ -783,6 +1076,9 @@ impl ViduApp {
             }
             if self.layout.url_btn.contains(px, py) {
                 return HitTarget::UrlBtn;
+            }
+            if self.layout.pro_btn.contains(px, py) {
+                return HitTarget::ProBtn;
             }
             if self.layout.profile_pill.contains(px, py) {
                 return HitTarget::ProfilePill;
@@ -924,6 +1220,9 @@ impl ViduApp {
             &mut self.text,
             &mut canvas,
         );
+        if self.show_stats {
+            draw_stats_overlay(&self.player, &self.layout, &mut self.text, &mut canvas);
+        }
         draw_toast(&self.toast, &self.layout, &mut self.text, &mut canvas);
 
         let _ = buffer.present();
@@ -1182,6 +1481,24 @@ fn draw_header(
         layout.audio_only_pill.w - 12.0,
         12.0,
         if ao { ACCENT_CYAN } else { TEXT_SECONDARY },
+        true,
+    );
+
+    let pro_bg = if hover == HitTarget::ProBtn {
+        BG_SURFACE_HOVER
+    } else {
+        BG_PANEL_ALT
+    };
+    canvas.fill_round_rect(layout.pro_btn, 16.0, pro_bg, 1.0);
+    canvas.stroke_round_rect(layout.pro_btn, 16.0, 1.0, BORDER_SUBTLE, 0.9);
+    text.draw_text(
+        canvas,
+        "تنظیم",
+        layout.pro_btn.x + 4.0,
+        layout.pro_btn.y + 7.0,
+        layout.pro_btn.w - 8.0,
+        12.0,
+        ACCENT_CYAN,
         true,
     );
 
@@ -1591,6 +1908,27 @@ fn draw_popup(
     text: &mut TextRenderer,
     canvas: &mut Canvas<'_>,
 ) {
+    if popup == ActivePopup::ProControls && layout.popup_rect.w > 1.0 {
+        let pr = layout.popup_rect;
+        canvas.fill_round_rect(pr, 14.0, BG_PANEL, 0.98);
+        canvas.stroke_round_rect(pr, 14.0, 1.2, BORDER_STRONG, 1.0);
+        text.draw_text(
+            canvas,
+            "کنترل‌های پیشرفته (شبیه mpv — کلید E)",
+            pr.x + 12.0,
+            pr.y + 8.0,
+            pr.w - 24.0,
+            12.5,
+            TEXT_PRIMARY,
+            false,
+        );
+        for (r, act, label, active) in &layout.pro_items {
+            let hovered = hover == HitTarget::ProActionItem(*act);
+            draw_pill_btn(text, canvas, *r, label, hovered, *active);
+        }
+        return;
+    }
+
     if popup == ActivePopup::UrlInput {
         let mr = layout.url_modal;
         // Soft dim backdrop
@@ -1685,6 +2023,64 @@ fn draw_popup(
             r.w - 20.0,
             12.5,
             if *selected { ACCENT_CYAN } else { TEXT_PRIMARY },
+            false,
+        );
+    }
+}
+
+fn draw_stats_overlay(
+    player: &ViduPlayer,
+    layout: &Layout,
+    text: &mut TextRenderer,
+    canvas: &mut Canvas<'_>,
+) {
+    let s = &player.snapshot;
+    let lines = [
+        format!("Engine: {} ({})", s.backend_name, if s.mpv_available { "active" } else { "mock" }),
+        format!("Profile: {} (~{} MiB cache)", s.profile.label_en(), s.profile.cache_budget_mib()),
+        format!(
+            "Video: {}x{} | {} | {:.2} fps | {}",
+            s.video_width,
+            s.video_height,
+            s.video_codec.as_deref().unwrap_or("-"),
+            s.fps,
+            s.hwdec_active.as_deref().unwrap_or(s.hwdec_mode.label_en())
+        ),
+        format!(
+            "Aspect: {} | Rotate: {}° | Zoom: {:+.1} | DI: {}",
+            s.aspect_ratio.label_en(),
+            s.video_rotate,
+            s.video_zoom,
+            if s.deinterlace { "on" } else { "off" }
+        ),
+        format!(
+            "Audio: {} | EQ: {} | Delay: {:+.1}s | Vol: {:.0}%",
+            s.audio_codec.as_deref().unwrap_or("-"),
+            s.audio_eq.label_en(),
+            s.audio_delay_secs,
+            s.volume
+        ),
+        format!(
+            "Subs: scale {:.1}x | delay {:+.1}s | chapters: {}",
+            s.sub_style.scale,
+            s.sub_style.delay_secs,
+            s.chapters.len()
+        ),
+    ];
+    let pw = 360.0_f32.min((layout.stage.w - 24.0).max(220.0));
+    let ph = 26.0 + lines.len() as f32 * 20.0;
+    let r = Rect::new(layout.stage.x + 14.0, layout.stage.y + 14.0, pw, ph);
+    canvas.fill_round_rect(r, 12.0, BG_VOID, 0.86);
+    canvas.stroke_round_rect(r, 12.0, 1.0, ACCENT_CYAN, 0.55);
+    for (i, line) in lines.iter().enumerate() {
+        text.draw_text(
+            canvas,
+            line,
+            r.x + 12.0,
+            r.y + 10.0 + i as f32 * 20.0,
+            r.w - 24.0,
+            11.5,
+            if i == 0 { ACCENT_CYAN } else { TEXT_PRIMARY },
             false,
         );
     }
