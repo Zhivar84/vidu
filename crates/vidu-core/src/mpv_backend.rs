@@ -345,10 +345,10 @@ impl MpvBackend {
         // Force video output onto modern GPU APIs with automatic legacy fallback.
         if !audio_only {
             for (k, v) in [
-                ("vo", "gpu-next,gpu,direct3d"),
+                ("vo", if cfg!(target_os = "linux") { "gpu-next,gpu,x11" } else { "gpu-next,gpu,direct3d" }),
                 ("gpu-context", "auto"),
                 ("keepaspect-window", "no"),
-                ("force-window", "yes"),
+                ("force-window", if cfg!(target_os = "linux") { "no" } else { "yes" }),
             ] {
                 if let (Ok(ck), Ok(cv)) = (CString::new(k), CString::new(v)) {
                     let _ = unsafe { (api.set_option_string)(handle, ck.as_ptr(), cv.as_ptr()) };

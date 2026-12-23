@@ -24,13 +24,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
+          test -s "docs/releases/$TAG.md"
+          test "v$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')" = "$TAG"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; assets will be updated."
+            test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+            gh release edit "$TAG" --notes-file "docs/releases/$TAG.md"
           else
-            gh release create "$TAG" \
-              --title "Vidu $TAG — موتور بومی Rust، به‌روزرسانی خودکار و رابط راست‌چین" \
-              --notes "نسخهٔ $TAG پخش‌کنندهٔ Vidu با موتور مستقل Rust روی ویندوز (FFmpeg 8.1.4 LGPL + WASAPI + D3D11 بدون libmpv)، سیستم به‌روزرسانی خودکار امضاشده با Ed25519، نوار شناور پایین و زیرنویس فارسی. راهنمای کامل در README.md و docs/rewrite-status.md آمده است." \
-              --draft
+            gh release create "$TAG" --verify-tag --title "Vidu $TAG" --notes-file "docs/releases/$TAG.md" --draft
           fi
 
   desktop-windows:
@@ -58,8 +59,7 @@ jobs:
           if ($env:IS_TAG -eq "true" -and [string]::IsNullOrWhiteSpace($env:VIDU_UPDATER_PUBLIC_KEY)) {
             throw "VIDU_UPDATER_PUBLIC_KEY repository variable is empty; refusing to build unsigned release tag."
           }
-          $ver = "${{ github.ref_name }}".TrimStart("v")
-          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = "0.3.1" }
+          $ver = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Where({ $_.name -eq "vidu-desktop" })[0].version
 
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress | Out-Null
@@ -92,6 +92,21 @@ jobs:
           Expand-Archive -Path $zip.FullName -DestinationPath $pDir -Force
           if (Test-Path (Join-Path $pDir "libmpv-2.dll")) { throw "libmpv-2.dll must NOT be in native portable zip!" }
           if (-not (Test-Path (Join-Path $pDir "vidu.portable"))) { throw "vidu.portable marker missing!" }
+      - name: Check installer registration, icon and cleanup in isolated runner
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist/Vidu-*-Setup-x64.exe).FullName
+          $dest = Join-Path $env:RUNNER_TEMP "Vidu Installer Test"
+          $result = Start-Process $setup -Wait -PassThru -ArgumentList "/VERYSILENT /NORESTART /TASKS=assoc /DIR=`"$dest`""
+          if ($result.ExitCode -ne 0) { throw "Setup failed" }
+          $caps = 'HKCU:\Software\Vidu\Capabilities'
+          if ((Get-ItemPropertyValue 'HKCU:\Software\RegisteredApplications' -Name Vidu) -ne 'Software\Vidu\Capabilities') { throw "Default Apps registration missing" }
+          foreach ($ext in '.mp4','.mkv','.mp3') {
+            if ((Get-ItemPropertyValue "$caps\FileAssociations" -Name $ext) -ne 'Vidu.Media') { throw "Missing $ext" }
+          }
+          if (!(Test-Path "$dest\vidu-desktop.exe") -or !(Get-ItemPropertyValue $caps -Name ApplicationIcon)) { throw "Icon or player missing" }
+          $result = Start-Process "$dest\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT /NORESTART'
+          if ($result.ExitCode -ne 0 -or (Test-Path $caps)) { throw "Cleanup failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: vidu-windows-x64-native
@@ -122,11 +137,11 @@ jobs:
       - run: cargo build --workspace --release --locked
       - name: Package Linux tar.gz and single-install .deb
         run: |
-          VER="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="0.3.1"; fi
+          VER=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="vidu-desktop").version')
 
           mkdir -p dist/vidu-linux-x64
           cp target/release/vidu-desktop target/release/vidu-cli target/release/libvidu_ffi.so crates/vidu-ffi/include/vidu.h LICENSE THIRD_PARTY_NOTICES.txt README.md dist/vidu-linux-x64/
+          cp assets/icons/icon.png dist/vidu-linux-x64/vidu.png
           tar -czf vidu-linux-x64.tar.gz -C dist vidu-linux-x64
 
           DEB=dist/deb
@@ -140,14 +155,16 @@ jobs:
           Section: video
           Priority: optional
           Architecture: amd64
-          Depends: libmpv2 | libmpv1, libxkbcommon0, libwayland-client0, libx11-6, libfontconfig1
+          Depends: zenity, libmpv2 | libmpv1, libxkbcommon0, libwayland-client0, libx11-6, libfontconfig1
           Maintainer: Vidu Contributors
           Description: Low-RAM universal video/audio player built in Rust
           EOF
+          install -Dm644 assets/icons/icon.png "$DEB/usr/share/icons/hicolor/512x512/apps/vidu.png"
           cat > "$DEB/usr/share/applications/vidu.desktop" <<EOF
           [Desktop Entry]
           Type=Application
           Name=Vidu
+          Icon=vidu
           Comment=Low-RAM universal media player
           Exec=/usr/local/bin/vidu-desktop %F
           Terminal=false
@@ -276,7 +293,7 @@ jobs:
           cp target/aarch64-apple-ios/mobile/libvidu_ffi.a dist/vidu-ios-staticlib/device/
           cp target/aarch64-apple-ios-sim/mobile/libvidu_ffi.a dist/vidu-ios-staticlib/simulator/
           cp crates/vidu-ffi/include/vidu.h dist/vidu-ios-staticlib/
-          cp apps/ios/ViduApp/* dist/vidu-ios-staticlib/ViduApp/
+          cp -R apps/ios/ViduApp/* dist/vidu-ios-staticlib/ViduApp/
           cp apps/ios/README.md LICENSE THIRD_PARTY_NOTICES.txt dist/vidu-ios-staticlib/
           tar -czf vidu-ios-staticlib.tar.gz -C dist vidu-ios-staticlib
       - uses: actions/upload-artifact@v4
@@ -326,7 +343,7 @@ jobs:
             --out-dir release-out \
             --require-signature \
             --verify-public-key "$VIDU_UPDATER_PUBLIC_KEY" \
-            --notes "نسخهٔ $VER: تعبیهٔ کلید عمومی Ed25519 برای به‌روزرسانی خودکار امن، سخت‌گیری تأیید امضا در انتشار CI، موتور مستقل Rust روی ویندوز (FFmpeg 8.1.4 LGPL + WASAPI + D3D11 بدون libmpv) و رابط تمام‌پنجرهٔ راست‌چین."
+            --notes-file "docs/releases/$TAG.md"
           ls -la release-out
       - name: Upload verified manifest & publish release as latest
         env:
@@ -338,4 +355,8 @@ jobs:
           test -s release-out/latest.json.sig
           test -s release-out/SHA256SUMS.txt
           gh release upload "$TAG" release-out/latest.json release-out/latest.json.sig release-out/SHA256SUMS.txt --clobber
+          VER="${TAG#v}"
+          cp "release-artifacts/Vidu-$VER-Setup-x64.exe" release-out/Vidu-Setup-x64.exe
+          cp "release-artifacts/Vidu-$VER-Portable-x64.zip" release-out/Vidu-Portable-x64.zip
+          gh release upload "$TAG" release-out/Vidu-Setup-x64.exe release-out/Vidu-Portable-x64.zip --clobber
           gh release edit "$TAG" --draft=false --latest

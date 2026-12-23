@@ -93,10 +93,11 @@ pub fn launch_verified_update(
                 .arg("/VERYSILENT")
                 .arg("/SUPPRESSMSGBOXES")
                 .arg("/CLOSEAPPLICATIONS")
+                .arg("/NORESTART")
                 .arg(if relaunch_after {
-                    "/RESTARTAPPLICATIONS"
+                    "/VIDURELAUNCH=1"
                 } else {
-                    "/NORESTART"
+                    "/VIDURELAUNCH=0"
                 });
             cmd.spawn().map_err(|e| UpdaterError::Io(e.to_string()))?;
             Ok(())

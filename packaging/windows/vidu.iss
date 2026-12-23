@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.3.1"
+  #define AppVersion "0.3.2"
 #endif
 #define AppName "Vidu"
 #define AppPublisher "Vidu Contributors"
@@ -7,6 +7,7 @@
 #define AppExeName "vidu-desktop.exe"
 
 [Setup]
+SetupIconFile=..\..\assets\icons\icon.ico
 AppId={{8F61A9D4-75E2-4C5E-B683-2A699E4E0210}
 AppName={#AppName}
 AppVersion={#AppVersion}
@@ -28,7 +29,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "assoc"; Description: "Register Vidu for common video & audio files (Open With)"; GroupDescription: "File Associations:"
+Name: "assoc"; Description: "Show Vidu in Open With and Windows Default Apps"; GroupDescription: "File Associations:"
 
 [InstallDelete]
 ; Clean up legacy v0.2.x libmpv-2.dll on upgrade so native v0.3.0 never loads old binaries.
@@ -51,16 +52,26 @@ Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Registry]
-Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.mkv\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.mp4\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.webm\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.avi\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.mov\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.flac\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.opus\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
-Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithList\{#AppExeName}"; Flags: uninsdeletekey; Tasks: assoc
+; Register per user. Windows owns the user's choice of default player.
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Vidu"; ValueData: "Software\Vidu\Capabilities"; Flags: uninsdeletevalue; Tasks: assoc
+Root: HKCU; Subkey: "Software\Vidu\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Vidu"; Flags: uninsdeletekey; Tasks: assoc
+Root: HKCU; Subkey: "Software\Vidu\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Play video, music and playlists with Vidu"; Tasks: assoc
+Root: HKCU; Subkey: "Software\Vidu\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\{#AppExeName}"",0"; Tasks: assoc
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Vidu"; Flags: uninsdeletekey; Tasks: assoc
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExeName}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: assoc
+Root: HKCU; Subkey: "Software\Classes\Vidu.Media"; ValueType: string; ValueData: "Vidu Media"; Flags: uninsdeletekey; Tasks: assoc
+Root: HKCU; Subkey: "Software\Classes\Vidu.Media\DefaultIcon"; ValueType: string; ValueData: """{app}\{#AppExeName}"",0"; Tasks: assoc
+Root: HKCU; Subkey: "Software\Classes\Vidu.Media\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: assoc
+#include "associations.iss"
 
 [Run]
+Filename: "ms-settings:defaultapps?registeredAppUser=Vidu"; Description: "Choose which files open with Vidu in Windows Default Apps"; Flags: shellexec nowait postinstall unchecked skipifsilent; Tasks: assoc
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+Filename: "{app}\{#AppExeName}"; Flags: nowait; Check: RestartVidu
+
+[Code]
+function RestartVidu: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:VIDURELAUNCH|0}') = '1');
+end;

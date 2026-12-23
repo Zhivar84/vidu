@@ -32,6 +32,7 @@ impl ApplicationHandler for Runner {
         }
         let attrs = Window::default_attributes()
             .with_title("Vidu")
+            .with_window_icon(winit::window::Icon::from_rgba(include_bytes!("../../../assets/icons/window.rgba").to_vec(),76,76).ok())
             .with_inner_size(LogicalSize::new(1120.0, 680.0))
             .with_min_inner_size(LogicalSize::new(560.0, 360.0));
         let window = Rc::new(

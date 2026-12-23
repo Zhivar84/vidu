@@ -2395,14 +2395,14 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vidu-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "vidu-core",
 ]
 
 [[package]]
 name = "vidu-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "crossbeam-channel",
  "dirs",
@@ -2418,7 +2418,7 @@ dependencies = [
 
 [[package]]
 name = "vidu-desktop"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "cosmic-text",
  "raw-window-handle",
@@ -2427,11 +2427,12 @@ dependencies = [
  "vidu-updater",
  "windows-sys 0.61.2",
  "winit",
+ "winresource",
 ]
 
 [[package]]
 name = "vidu-ffi"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde_json",
  "vidu-core",
@@ -2439,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "vidu-updater"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64",
  "crossbeam-channel",
@@ -2839,6 +2840,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winresource"
+version = "0.1.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
+dependencies = [
+ "toml",
+ "version_check",
 ]
 
 [[package]]

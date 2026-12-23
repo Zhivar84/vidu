@@ -24,6 +24,8 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowLevel};
 
+mod menu;
+
 const OSC_IDLE_HIDE_SECS: f32 = 0.5;
 const OSC_FADE_SECS: f32 = 0.2;
 const OSC_HEIGHT: f32 = 88.0;
@@ -43,6 +45,13 @@ enum ActivePopup {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProAction {
+    #[cfg(windows)]
+    Defaults,
+    Section(menu::Category), Back, Exit, Idle,
+    Pause, Stop, Next, Previous, Speed, Repeat, Shuffle, ChapterNext, ChapterPrev,
+    AudioTracks, Subs, AddSub, Mute, Stats, Fullscreen, Memory, AudioOnly, About, Releases,
+    Darker, ContrastDown, SaturationDown, ZoomIn, ZoomOut,
+
     Aspect,
     Hwdec,
     AudioEq,
@@ -140,6 +149,8 @@ struct Layout {
     drawer_items: Vec<(Rect, Rect, usize)>,
     popup_rect: Rect,
     popup_items: Vec<(Rect, Option<i64>, String, bool)>,
+    menu_title: String,
+    focus: Option<ProAction>,
     pro_items: Vec<(Rect, ProAction, String, bool, bool)>,
     url_modal: Rect,
     url_submit_btn: Rect,
@@ -163,6 +174,7 @@ pub struct ViduApp {
     video_host: Option<VideoHost>,
     overlay_host: Option<OverlayHost>,
     overlay_buf: Vec<u32>,
+    menu: menu::Menu,
     layout: Layout,
     cursor: (f32, f32),
     hover: HitTarget,
@@ -250,6 +262,7 @@ impl ViduApp {
             video_host,
             overlay_host,
             overlay_buf: Vec::new(),
+            menu: menu::Menu::default(),
             layout: Layout::default(),
             cursor: (-1.0, -1.0),
             hover: HitTarget::None,
@@ -398,7 +411,7 @@ impl ViduApp {
                 }
                 UpdaterEvent::DownloadProgress(_) => {}
                 UpdaterEvent::DownloadReady { .. } => {
-                    if self.fullscreen && self.is_playing() {
+                    if self.is_playing() && self.popup != ActivePopup::UpdateDownload {
                         self.show_update_badge = true;
                         self.show_toast("به‌روزرسانی آمادهٔ نصبه — برای نصب روی اعلان کلیک کن");
                     } else {
@@ -523,6 +536,14 @@ impl ViduApp {
                 self.hover = HitTarget::None;
                 true
             }
+            WindowEvent::MouseInput {button: MouseButton::Right, state: ElementState::Pressed, ..}
+                if matches!(self.popup, ActivePopup::None | ActivePopup::ProControls) => {
+                    self.menu = menu::Menu::default();
+                    self.menu.anchor = Some(self.cursor);
+                    self.popup = ActivePopup::ProControls;
+                    self.last_interaction = Instant::now();
+                    true
+                }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
@@ -547,6 +568,11 @@ impl ViduApp {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => (p.y / 24.0) as f32,
                 };
+                if self.popup == ActivePopup::ProControls {
+                    self.hover = HitTarget::None;
+                    if lines != 0.0 { self.menu.step(&self.layout, lines < 0.0); }
+                    return true;
+                }
                 if lines.abs() > 0.01 {
                     let _ = self
                         .player
@@ -568,6 +594,24 @@ impl ViduApp {
     }
 
     fn handle_key(&mut self, key: &Key, text: Option<&str>) {
+        if self.popup == ActivePopup::ProControls {
+            self.hover = HitTarget::None;
+            // Keyboard events may arrive in batches before the next redraw.
+            let size = self.window.inner_size();
+            self.compute_layout(size.width as f32, size.height as f32);
+            match key {
+                Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) =>
+                    self.menu.step(&self.layout, *key == Key::Named(NamedKey::ArrowDown)),
+                Key::Named(NamedKey::Enter | NamedKey::ArrowLeft) => {
+                    if let Some(action) = self.layout.focus { self.run_pro_action(action); }
+                }
+                Key::Named(NamedKey::Escape | NamedKey::ArrowRight | NamedKey::Backspace) =>
+                    self.run_pro_action(ProAction::Back),
+                Key::Character(k) if k.eq_ignore_ascii_case("e") => self.toggle_pro_popup(),
+                _ => {}
+            }
+            return;
+        }
         if self.popup == ActivePopup::UrlInput {
             match key {
                 Key::Named(NamedKey::Escape) => self.popup = ActivePopup::None,
@@ -801,12 +845,17 @@ impl ViduApp {
             let _ = self.player.save_state();
         }
         if self.updater.snapshot.pending_install_on_exit {
-            let _ = self.updater.apply_downloaded_now(false);
+            if let Err(err) = self.updater.apply_downloaded_now(false) {
+                self.updater.snapshot.pending_install_on_exit = false;
+                self.show_toast(format!("خطای نصب به‌روزرسانی: {err}"));
+                return;
+            }
         }
         self.wants_exit = true;
     }
 
     fn toggle_pro_popup(&mut self) {
+        self.menu = menu::Menu::default();
         self.popup = if self.popup == ActivePopup::ProControls {
             ActivePopup::None
         } else {
@@ -833,6 +882,53 @@ impl ViduApp {
 
     fn run_pro_action(&mut self, action: ProAction) {
         match action {
+            #[cfg(windows)]
+            ProAction::Defaults => {
+                let installed = self.updater.install_kind() == vidu_updater::InstallKind::Installed;
+                if let Err(e) = crate::platform::open_default_apps(installed) {
+                    self.show_toast(format!("خطا در باز کردن تنظیمات ویندوز {e}"));
+                } else {
+                    self.popup = ActivePopup::None;
+                    self.show_toast(if installed { "در تنظیمات ویندوز، ویدو و پسوندهای دلخواه را انتخاب کن" }
+                        else { "برای نسخهٔ پرتابل، از Open with و انتخاب فایل اجرایی ویدو استفاده کن" });
+                }
+            }
+            ProAction::Idle => (),
+            ProAction::Section(section) => self.menu.enter(Some(section)),
+            ProAction::Back => if self.menu.section.is_some() {
+                self.menu.enter(None);
+            } else { self.popup = ActivePopup::None },
+            ProAction::Exit => self.prepare_exit(true),
+            ProAction::Pause => { let _ = self.player.toggle_pause(); }
+            ProAction::Stop => { let _ = self.player.stop(); self.popup = ActivePopup::None; }
+            ProAction::Next => { let _ = self.player.next(); }
+            ProAction::Previous => { let _ = self.player.prev(); }
+            ProAction::Speed => { let _ = self.player.cycle_speed(); }
+            ProAction::Repeat => { self.player.toggle_repeat(); }
+            ProAction::Shuffle => { self.player.toggle_shuffle(); }
+            ProAction::ChapterNext => { let _ = self.player.next_chapter(); }
+            ProAction::ChapterPrev => { let _ = self.player.prev_chapter(); }
+            ProAction::AudioTracks => self.popup = ActivePopup::AudioTracks,
+            ProAction::Subs => self.popup = ActivePopup::SubTracks,
+            ProAction::AddSub => {
+                if let Some(path) = open_media_dialog() {
+                    if let Err(e) = self.player.add_subtitle(&path.to_string_lossy()) {
+                        self.show_toast(e.to_string());
+                    }
+                }
+            }
+            ProAction::Mute => { let _ = self.player.toggle_mute(); }
+            ProAction::Stats => {self.show_stats = !self.show_stats; self.popup = ActivePopup::None;}
+            ProAction::Fullscreen => {self.toggle_fullscreen(); self.popup = ActivePopup::None;}
+            ProAction::Memory => { if let Err(e) = self.player.cycle_profile(){self.show_toast(e.to_string());} }
+            ProAction::AudioOnly => { if let Err(e) = self.player.set_audio_only(!self.player.config.audio_only_mode){self.show_toast(e.to_string());} }
+            ProAction::About => self.show_toast(format!("Vidu {} · {}",env!("CARGO_PKG_VERSION"),self.player.snapshot.backend_name)),
+            ProAction::Releases => { if let Err(e) = open_official_url(OFFICIAL_RELEASES_URL){self.show_toast(e.to_string());} }
+            ProAction::Darker => {let _ = self.player.adjust_brightness(-5);}
+            ProAction::ContrastDown => {let _ = self.player.adjust_contrast(-5);}
+            ProAction::SaturationDown => {let _ = self.player.adjust_saturation(-5);}
+            ProAction::ZoomIn => {let _ = self.player.adjust_video_zoom(0.1);}
+            ProAction::ZoomOut => {let _ = self.player.adjust_video_zoom(-0.1);}
             ProAction::OpenFile => {
                 self.popup = ActivePopup::None;
                 if let Some(p) = open_media_dialog() {
@@ -844,6 +940,7 @@ impl ViduApp {
                 self.popup = ActivePopup::UrlInput;
             }
             ProAction::ToggleDrawer => {
+                self.popup = ActivePopup::None;
                 self.show_drawer = !self.show_drawer;
             }
             ProAction::UpdateSettings => {
@@ -1132,6 +1229,14 @@ impl ViduApp {
                 let _ = self.player.config.save(None);
             }
             HitTarget::UpdateManualCheck => {
+                if self.updater.snapshot.downloaded_file.is_some() {
+                    self.popup = ActivePopup::UpdateReady;
+                    return;
+                }
+                if self.updater.snapshot.downloading {
+                    self.popup = ActivePopup::UpdateDownload;
+                    return;
+                }
                 self.manual_check_pending = true;
                 self.updater.trigger_check(true);
                 self.show_toast("در حال بررسی نسخهٔ جدید...");
@@ -1338,58 +1443,8 @@ impl ViduApp {
         }
 
         if self.popup == ActivePopup::ProControls {
-            let s = &self.player.snapshot;
-            let is_native = self.player.is_native_engine();
-            let km = if self.player.config.keymap == KeymapMode::Mpv { "mpv" } else { "قدیمی" };
-            let entries: Vec<(ProAction, String, bool, bool)> = vec![
-                (ProAction::OpenFile, "باز کردن فایل (O)".into(), false, true),
-                (ProAction::OpenUrl, "لینک استریم (U)".into(), false, true),
-                (ProAction::ToggleDrawer, "لیست پخش (Ctrl+P)".into(), self.show_drawer, true),
-                (ProAction::UpdateSettings, "به‌روزرسانی".into(), self.updater.snapshot.available.is_some(), true),
-                (ProAction::Keymap, format!("کلیدها: {km}"), self.player.config.keymap == KeymapMode::Mpv, true),
-                (ProAction::Aspect, format!("نسبت: {}", s.aspect_ratio.label_fa()), s.aspect_ratio != vidu_core::AspectRatio::Auto, true),
-                (ProAction::Hwdec, format!("دیکدر: {}", s.hwdec_active.as_deref().unwrap_or(s.hwdec_mode.label_en())), s.hwdec_mode != vidu_core::HwdecMode::Software, true),
-                (ProAction::AudioEq, format!("اکولایزر: {}", s.audio_eq.label_fa()), !matches!(s.audio_eq, vidu_core::AudioEqPreset::Off), true),
-                (ProAction::AudioChannels, format!("کانال: {}", s.audio_channels.label_fa()), s.audio_channels != vidu_core::AudioChannels::Auto, true),
-                (ProAction::PitchCorrection, format!("تصحیح صدا: {}", if s.pitch_correction { "روشن" } else { "خاموش" }), s.pitch_correction, true),
-                (ProAction::SubVisibility, format!("زیرنویس: {}", if s.sub_style.visible { "روشن" } else { "مخفی" }), s.sub_style.visible, true),
-                (ProAction::SubScaleDown, format!("زیرنویس − ({:.1}x)", s.sub_style.scale), false, true),
-                (ProAction::SubScaleUp, format!("زیرنویس + ({:.1}x)", s.sub_style.scale), false, true),
-                (ProAction::SubDelayDown, format!("تأخیر زیرنویس − ({:+.1}s)", s.sub_style.delay_secs), false, true),
-                (ProAction::SubDelayUp, format!("تأخیر زیرنویس + ({:+.1}s)", s.sub_style.delay_secs), false, true),
-                (ProAction::AudioDelayDown, format!("تأخیر صدا − ({:+.1}s)", s.audio_delay_secs), false, true),
-                (ProAction::AudioDelayUp, format!("تأخیر صدا + ({:+.1}s)", s.audio_delay_secs), false, true),
-                (ProAction::Rotate, format!("چرخش: {}°", s.video_rotate), s.video_rotate != 0, true),
-                (ProAction::HFlip, format!("آینه افقی: {}", if s.video_hflip { "روشن" } else { "خاموش" }), s.video_hflip, true),
-                (ProAction::AbLoop, if s.ab_loop.is_active() { "حلقه A–B: فعال".into() } else { "حلقه A–B".into() }, s.ab_loop.a.is_some(), true),
-                (ProAction::AlwaysOnTop, format!("همیشه رو: {}", if s.ontop { "روشن" } else { "خاموش" }), s.ontop, true),
-                (ProAction::SleepTimer, match s.sleep_remaining_secs { Some(r) => format!("خواب: {}m", (r + 59) / 60), None => "تایمر خواب".into() }, s.sleep_remaining_secs.is_some(), true),
-                (ProAction::BrightnessUp, format!("روشنایی ({:+})", s.video_color.brightness), s.video_color.brightness != 0, true),
-                (ProAction::ContrastUp, format!("کنتراست ({:+})", s.video_color.contrast), s.video_color.contrast != 0, true),
-                (ProAction::SaturationUp, format!("اشباع ({:+})", s.video_color.saturation), s.video_color.saturation != 0, true),
-                (ProAction::Screenshot, "اسکرین‌شات PNG (S)".into(), false, true),
-                (ProAction::ResetColor, "بازنشانی رنگ و زوم".into(), false, true),
-                (ProAction::Deinterlace, "Deinterlace (غیرفعال در بومی)".into(), s.deinterlace, !is_native),
-                (ProAction::Deband, "Deband (غیرفعال در بومی)".into(), s.deband, !is_native),
-                (ProAction::ToneMapping, "HDR Tone-map (غیرفعال در بومی)".into(), s.tone_mapping != vidu_core::ToneMapping::Auto, !is_native),
-            ];
-            let cols = if w >= 660.0 { 3usize } else { 2usize };
-            let rows = (entries.len() + cols - 1) / cols;
-            let cell_w = 190.0;
-            let cell_h = 31.0;
-            let gap = 7.0;
-            let pw = cols as f32 * cell_w + (cols as f32 + 1.0) * gap;
-            let ph = rows as f32 * (cell_h + gap) + gap + 30.0;
-            let px = 16.0_f32.min((w - pw - 12.0).max(8.0));
-            let py = (osc_y - ph - 10.0).max(12.0);
-            self.layout.popup_rect = Rect::new(px, py, pw, ph);
-            for (idx, (act, label, active, enabled)) in entries.into_iter().enumerate() {
-                let col = (cols - 1 - (idx % cols)) as f32;
-                let row = (idx / cols) as f32;
-                let rx = px + gap + col * (cell_w + gap);
-                let ry = py + 30.0 + gap + row * (cell_h + gap);
-                self.layout.pro_items.push((Rect::new(rx, ry, cell_w, cell_h), act, label, active, enabled));
-            }
+            self.layout.pro_items = self.menu_rows();
+            self.menu.arrange(&mut self.layout, w, h, osc_y);
         } else if self.popup == ActivePopup::UrlInput {
             let mw = (w - 64.0).clamp(320.0, 560.0);
             let mh = 162.0;
@@ -1485,13 +1540,12 @@ impl ViduApp {
         if self.show_update_badge && self.layout.update_badge.contains(px, py) {
             return HitTarget::UpdateCornerBadge;
         }
-        if self.popup == ActivePopup::ProControls && self.layout.popup_rect.contains(px, py) {
-            for (r, act, _, _, enabled) in &self.layout.pro_items {
-                if *enabled && r.contains(px, py) {
-                    return HitTarget::ProActionItem(*act);
-                }
+        if self.popup == ActivePopup::ProControls {
+            if !self.layout.popup_rect.contains(px,py) { return HitTarget::None; }
+            for (r,act,_,_,enabled) in &self.layout.pro_items {
+                if *enabled && r.contains(px,py) {return HitTarget::ProActionItem(*act);}
             }
-            return HitTarget::None;
+            return HitTarget::ProActionItem(ProAction::Idle);
         }
         if self.popup == ActivePopup::UrlInput {
             if self.layout.url_submit_btn.contains(px, py) { return HitTarget::UrlSubmit; }
@@ -1560,28 +1614,6 @@ impl ViduApp {
             host.set_bounds(0, 0, size.width as i32, size.height as i32, is_video_active);
         }
 
-        // Paint opaque base window (minimal welcome screen, audio visualizer, or black backing for video).
-        let (Some(nw), Some(nh)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
-            return;
-        };
-        if self.surface.resize(nw, nh).is_ok() {
-            if let Ok(mut buffer) = self.surface.buffer_mut() {
-                let mut canvas = Canvas::new(&mut buffer, size.width as usize, size.height as usize);
-                if is_video_active {
-                    canvas.clear(Rgb::hex(0x080A0F));
-                } else {
-                    draw_base_stage(
-                        &self.player,
-                        &self.layout,
-                        self.hover,
-                        &mut self.text,
-                        &mut canvas,
-                    );
-                }
-                let _ = buffer.present();
-            }
-        }
-
         let osc_alpha = self.compute_osc_alpha();
         self.last_osc_alpha = osc_alpha;
         self.last_pos_drawn = self.player.snapshot.position_secs;
@@ -1600,6 +1632,74 @@ impl ViduApp {
             || self.show_update_badge
             || self.toast.is_some();
 
+        let paint = |oc: &mut Canvas<'_>, text: &mut TextRenderer| {
+            if let Some(sub) = sub_text {
+                let sub_bottom = if osc_alpha > 0.05 {
+                    self.layout.osc.y - 16.0
+                } else {
+                    h - 28.0
+                };
+                let font_sz = (24.0 * self.player.snapshot.sub_style.scale as f32).clamp(14.0, 56.0);
+                text.draw_subtitle_outlined(oc, sub, 0.0, w, sub_bottom, font_sz, 1.0);
+            }
+
+            if osc_alpha > 0.01 && self.player.snapshot.source.is_some() {
+                draw_floating_osc(
+                    &self.player,
+                    &self.layout,
+                    self.hover,
+                    self.cursor,
+                    self.dragging_seek,
+                    self.popup,
+                    osc_alpha,
+                    text,
+                    oc,
+                );
+            }
+            if self.show_drawer {
+                draw_overlay_drawer(&self.player, &self.layout, self.hover, text, oc);
+            }
+            draw_popup(&self.layout, self.popup, self.hover, &self.url_buffer, text, oc);
+            draw_updater_ui(
+                &self.updater,
+                &self.player.config,
+                &self.layout,
+                self.popup,
+                self.hover,
+                self.show_update_badge,
+                text,
+                oc,
+            );
+            if self.show_stats {
+                draw_stats_overlay(&self.player, w, text, oc);
+            }
+            draw_toast(&self.toast, w, text, oc);
+        };
+        // Paint opaque base window (minimal welcome screen, audio visualizer, or black backing for video).
+        let (Some(nw), Some(nh)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
+            return;
+        };
+        if self.surface.resize(nw, nh).is_ok() {
+            if let Ok(mut buffer) = self.surface.buffer_mut() {
+                let mut canvas = Canvas::new(&mut buffer, size.width as usize, size.height as usize);
+                if is_video_active {
+                    canvas.clear(Rgb::hex(0x080A0F));
+                } else {
+                    draw_base_stage(
+                        &self.player,
+                        &self.layout,
+                        self.hover,
+                        &mut self.text,
+                        &mut canvas,
+                    );
+                }
+                if self.overlay_host.is_none() {
+                    paint(&mut canvas,&mut self.text);
+                }
+                let _ = buffer.present();
+            }
+        }
+
         if let Some(ref ov) = self.overlay_host {
             if !needs_overlay {
                 ov.hide();
@@ -1612,47 +1712,7 @@ impl ViduApp {
             let mut oc = Canvas::new_argb(&mut self.overlay_buf, size.width as usize, size.height as usize);
             oc.clear_transparent();
 
-            if let Some(sub) = sub_text {
-                let sub_bottom = if osc_alpha > 0.05 {
-                    self.layout.osc.y - 16.0
-                } else {
-                    h - 28.0
-                };
-                let font_sz = (24.0 * self.player.snapshot.sub_style.scale as f32).clamp(14.0, 56.0);
-                self.text.draw_subtitle_outlined(&mut oc, sub, 0.0, w, sub_bottom, font_sz, 1.0);
-            }
-
-            if osc_alpha > 0.01 && self.player.snapshot.source.is_some() {
-                draw_floating_osc(
-                    &self.player,
-                    &self.layout,
-                    self.hover,
-                    self.cursor,
-                    self.dragging_seek,
-                    self.popup,
-                    osc_alpha,
-                    &mut self.text,
-                    &mut oc,
-                );
-            }
-            if self.show_drawer {
-                draw_overlay_drawer(&self.player, &self.layout, self.hover, &mut self.text, &mut oc);
-            }
-            draw_popup(&self.layout, self.popup, self.hover, &self.url_buffer, &mut self.text, &mut oc);
-            draw_updater_ui(
-                &self.updater,
-                &self.player.config,
-                &self.layout,
-                self.popup,
-                self.hover,
-                self.show_update_badge,
-                &mut self.text,
-                &mut oc,
-            );
-            if self.show_stats {
-                draw_stats_overlay(&self.player, w, &mut self.text, &mut oc);
-            }
-            draw_toast(&self.toast, w, &mut self.text, &mut oc);
+            paint(&mut oc,&mut self.text);
             ov.present_argb(&self.overlay_buf, size.width, size.height);
         }
     }
@@ -1674,10 +1734,10 @@ fn draw_base_stage(
     let snap = &player.snapshot;
     if snap.source.is_none() {
         canvas.fill_radial_glow(cx, cy - 30.0, 220.0, ACCENT_BLUE, 0.14);
-        let badge = Rect::new(cx - 38.0, cy - 104.0, 76.0, 76.0);
-        canvas.fill_round_rect_gradient(badge, 22.0, ACCENT_CYAN, ACCENT_BLUE, 1.0);
-        canvas.icon_play(badge.center_x(), badge.center_y(), 30.0, BG_VOID);
-
+        for (i,pixel) in include_bytes!("../../../assets/icons/window.rgba").chunks_exact(4).enumerate() {
+            canvas.blend_px(cx as i32-38+(i%76) as i32, cy as i32-104+(i/76) as i32,
+                Rgb{r:pixel[0],g:pixel[1],b:pixel[2]},pixel[3] as f32/255.0);
+        }
         text.draw_text(canvas, "VIDU", 24.0, cy - 12.0, w - 48.0, 28.0, TEXT_PRIMARY, true);
         if let Some(ref err) = snap.last_error {
             let err_box = Rect::new((cx - 260.0).max(16.0), cy + 28.0, (w - 32.0).min(520.0), 36.0);
@@ -1842,13 +1902,7 @@ fn draw_popup(
     canvas: &mut Canvas<'_>,
 ) {
     if popup == ActivePopup::ProControls && layout.popup_rect.w > 1.0 {
-        let pr = layout.popup_rect;
-        canvas.fill_round_rect(pr, 14.0, Rgb::hex(0x0D121B), 0.92);
-        canvas.stroke_round_rect(pr, 14.0, 1.2, BORDER_STRONG, 0.95);
-        text.draw_text_rtl(canvas, "کنترل‌های پخش (کلید E)", pr.x + 12.0, pr.y + 7.0, pr.w - 24.0, 12.5, TEXT_PRIMARY);
-        for (r, act, label, active, enabled) in &layout.pro_items {
-            draw_pill_btn(text, canvas, *r, label, *enabled && hover == HitTarget::ProActionItem(*act), *active, *enabled, 1.0);
-        }
+        menu::draw(layout,hover,text,canvas);
         return;
     }
 

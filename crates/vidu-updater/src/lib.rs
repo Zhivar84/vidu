@@ -149,7 +149,7 @@ impl UpdateManager {
     /// Returns `true` when an automatic background check is due (24h throttle;
     /// retries quietly after `OFFLINE_RETRY_SECS` if the previous check was offline).
     pub fn should_auto_check(&self, auto_enabled: bool, last_checked_unix: Option<i64>) -> bool {
-        if !auto_enabled || self.check_in_flight.load(Ordering::Relaxed) {
+        if !auto_enabled || self.snapshot.downloading || self.snapshot.downloaded_file.is_some() || self.check_in_flight.load(Ordering::Relaxed) {
             return false;
         }
         let now = Self::now_unix();
@@ -157,7 +157,7 @@ impl UpdateManager {
             let last = self.snapshot.last_checked_unix.unwrap_or(0);
             return now.saturating_sub(last) >= OFFLINE_RETRY_SECS as i64;
         }
-        match last_checked_unix.or(self.snapshot.last_checked_unix) {
+        match self.snapshot.last_checked_unix.or(last_checked_unix) {
             None => true,
             Some(prev) => now.saturating_sub(prev) >= CHECK_INTERVAL_SECS as i64,
         }
@@ -273,6 +273,16 @@ impl UpdateManager {
         let Some(ref path) = self.snapshot.downloaded_file else {
             return Err(UpdaterError::Io("no downloaded update ready".into()));
         };
+        let asset = self.snapshot.matching_asset.as_ref()
+            .ok_or_else(|| UpdaterError::InvalidManifest("missing package metadata".into()))?;
+        let release = self.snapshot.available.as_ref()
+            .filter(|release| release.manifest_verified)
+            .ok_or_else(|| UpdaterError::InvalidSignature("update not verified".into()))?;
+        if install::pick_matching_asset(&release.manifest,self.install_kind) != Some(asset) {
+            return Err(UpdaterError::InvalidManifest("package does not match release".into()));
+        }
+        // The user may defer installation for hours after download.
+        verification::verify_file_integrity(path, &asset.sha256, asset.size)?;
         install::launch_verified_update(self.install_kind, path, relaunch_after)
     }
 
@@ -380,6 +390,12 @@ mod tests {
         assert!(!mgr.should_auto_check(true, Some(now - 60)));
         assert!(mgr.should_auto_check(true, Some(now - CHECK_INTERVAL_SECS as i64 - 5)));
 
+        mgr.snapshot.last_checked_unix = Some(now);
+        assert!(!mgr.should_auto_check(true,Some(now-100000)));
+        mgr.snapshot.downloaded_file = Some("pending.zip".into());
+        mgr.snapshot.last_checked_unix = None;
+        assert!(!mgr.should_auto_check(true,None));
+        mgr.snapshot.downloaded_file = None;
         mgr.snapshot.last_check_offline = true;
         mgr.snapshot.last_checked_unix = Some(now - 10);
         assert!(!mgr.should_auto_check(true, Some(now - 10)));

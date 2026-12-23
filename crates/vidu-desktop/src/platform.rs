@@ -455,7 +455,12 @@ pub fn open_media_dialog() -> Option<PathBuf> {
         Some(PathBuf::from(path))
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let output = std::process::Command::new("zenity").arg("--file-selection").output().ok()?;
+        output.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim_end()))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         None
     }
@@ -500,4 +505,20 @@ pub fn read_clipboard_text() -> Option<String> {
     {
         None
     }
+}
+
+/// Only the Windows settings UI can authorize a default application change.
+#[cfg(windows)]
+pub fn open_default_apps(installed: bool) -> std::io::Result<()> {
+    let uri = if installed {
+        "ms-settings:defaultapps?registeredAppUser=Vidu"
+    } else {
+        "ms-settings:defaultapps"
+    };
+    let explorer = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::other("SystemRoot missing"))?
+        .join("explorer.exe");
+    std::process::Command::new(explorer).arg(uri).spawn()?;
+    Ok(())
 }
