@@ -113,6 +113,17 @@ fn main() {
                     ffmpeg_dir = Some(PathBuf::from(val));
                 }
             }
+            "--version" | "-V" => {
+                let key_ok = !vidu_updater::verification::EMBEDDED_PUBLIC_KEY_B64
+                    .trim()
+                    .is_empty();
+                println!(
+                    "Vidu {} (updater-key={})",
+                    env!("CARGO_PKG_VERSION"),
+                    if key_ok { "configured" } else { "unconfigured" }
+                );
+                return;
+            }
             "--help" | "-h" => {
                 println!("Usage: vidu-desktop [--engine native|mpv|mock] [--ffmpeg-dir PATH] [--mock] [media...]");
                 return;

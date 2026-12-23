@@ -1,22 +1,22 @@
-# Vidu — `v0.3.0`
+# Vidu — `v0.3.1`
 
-یه پخش‌کنندهٔ سبک، سریع و همه‌فرمت ویدیو و صوت با رابط **راست‌چین (RTL)**، بدون پنجرهٔ کنسول مزاحم، و با **هستهٔ مستقل Rust** روی ویندوز (**بدون `libmpv` و بدون نیاز به نصب هیچ برنامهٔ جانبی!**).
+یه پخش‌کنندهٔ سبک، سریع و همه‌فرمت ویدیو و صوت با رابط **راست‌چین (RTL)**، بدون پنجرهٔ کنسول مزاحم، با **هستهٔ مستقل Rust** روی ویندوز (**بدون `libmpv`**) و **به‌روزرسانی خودکار امضاشده با Ed25519**.
 
-> گزارش کامل بازسازی، آزمایش‌ها و مقایسهٔ رم توی [`docs/rewrite-status.md`](docs/rewrite-status.md) هست. نسخهٔ قدیمی `libmpv` هم روی تگ [`v0.2.1`](https://github.com/Zhivar84/vidu/releases/tag/v0.2.1) دست‌نخورده نگه داشته شده.
+> گزارش کامل بازسازی، آزمایش‌ها و مقایسهٔ رم توی [`docs/rewrite-status.md`](docs/rewrite-status.md) هست. نسخه‌های قبلی (`v0.2.1` مبتنی بر `libmpv` و `v0.3.0`) دست‌نخورده نگه داشته شده‌اند.
 
 ---
 
-## کدوم فایل رو دانلود کنم؟ (نسخهٔ [`v0.3.0`](https://github.com/Zhivar84/vidu/releases/tag/v0.3.0))
+## کدوم فایل رو دانلود کنم؟ (نسخهٔ [`v0.3.1`](https://github.com/Zhivar84/vidu/releases/tag/v0.3.1))
 
 | سیستم‌عامل | نوع | فایل دانلودی | توضیح |
 |---|---|---|---|
-| **Windows (64-bit)** | **نصبی (Setup)** | [Vidu-0.3.0-Setup-x64.exe](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/Vidu-0.3.0-Setup-x64.exe) | موتور مستقل Rust + FFmpeg 8.1.4 LGPL (بدون `libmpv`) + میانبر منو و راست‌کلیک Open with |
-| **Windows (64-bit)** | **پرتابل (بدون نصب)** | [Vidu-0.3.0-Portable-x64.zip](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/Vidu-0.3.0-Portable-x64.zip) | استخراج کن و بازش کن؛ تنظیمات (`config.toml`) کنار برنامه ذخیره می‌شه |
-| **Windows (64-bit)** | **چک‌سام‌ها** | [SHA256SUMS.txt](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/SHA256SUMS.txt) | هش SHA-256 فایل‌های پرتابل و نصبی |
-| **Linux (amd64)** | **نصبی (`.deb`)** | [vidu-linux-x64.deb](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/vidu-linux-x64.deb) | `sudo apt install ./vidu-linux-x64.deb` (فعلاً مسیر سازگار `libmpv`) |
-| **Linux (amd64)** | **پرتابل (`tar.gz`)** | [vidu-linux-x64.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/vidu-linux-x64.tar.gz) | اکسترکت و `./vidu-desktop` |
-| **Android** | **APK یک‌پارچه** | [vidu-android-universal.apk](https://github.com/Zhivar84/vidu/releases/download/v0.3.0/vidu-android-universal.apk) | شامل `libmpv.so` (`arm64-v8a` / `armeabi-v7a`) |
-| **iOS** | **بستهٔ Xcode** | [Release v0.3.0](https://github.com/Zhivar84/vidu/releases/tag/v0.3.0) | نیاز به بیلد Xcode روی macOS (بستهٔ `vidu-ios-staticlib.tar.gz` پس از اتمام runner مک اضافه می‌شود) |
+| **Windows (64-bit)** | **نصبی (Setup)** | [Vidu-0.3.1-Setup-x64.exe](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/Vidu-0.3.1-Setup-x64.exe) | موتور مستقل Rust + FFmpeg 8.1.4 LGPL (بدون `libmpv`) + کلید عمومی `Ed25519` تعبیه‌شده |
+| **Windows (64-bit)** | **پرتابل (بدون نصب)** | [Vidu-0.3.1-Portable-x64.zip](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/Vidu-0.3.1-Portable-x64.zip) | استخراج کن و بازش کن؛ تنظیمات (`config.toml`) کنار برنامه ذخیره می‌شه |
+| **Windows (64-bit)** | **چک‌سام و مانیفست** | [SHA256SUMS.txt](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/SHA256SUMS.txt) / [latest.json](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/latest.json) / [latest.json.sig](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/latest.json.sig) | هش `SHA-256` و مانیفست امضاشده با `Ed25519` |
+| **Linux (amd64)** | **نصبی (`.deb`)** | [vidu-linux-x64.deb](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/vidu-linux-x64.deb) | `sudo apt install ./vidu-linux-x64.deb` (فعلاً مسیر سازگار `libmpv`) |
+| **Linux (amd64)** | **پرتابل (`tar.gz`)** | [vidu-linux-x64.tar.gz](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/vidu-linux-x64.tar.gz) | اکسترکت و `./vidu-desktop` |
+| **Android** | **APK یک‌پارچه** | [vidu-android-universal.apk](https://github.com/Zhivar84/vidu/releases/download/v0.3.1/vidu-android-universal.apk) | شامل `libmpv.so` (`arm64-v8a` / `armeabi-v7a`) |
+| **iOS** | **بستهٔ Xcode** | [Release v0.3.1](https://github.com/Zhivar84/vidu/releases/tag/v0.3.1) | نیاز به بیلد Xcode روی macOS |
 
 *(ابزارهای برنامه‌نویسی شامل `vidu-cli.exe`، `vidu_ffi.dll` و `vidu.h` جداگانه در `vidu-sdk-windows-x64.zip` داخل همین ریلیز قرار دارند.)*
 

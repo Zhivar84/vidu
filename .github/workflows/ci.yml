@@ -53,9 +53,13 @@ jobs:
         shell: pwsh
         env:
           VIDU_UPDATER_PUBLIC_KEY: ${{ vars.VIDU_UPDATER_PUBLIC_KEY }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
+          if ($env:IS_TAG -eq "true" -and [string]::IsNullOrWhiteSpace($env:VIDU_UPDATER_PUBLIC_KEY)) {
+            throw "VIDU_UPDATER_PUBLIC_KEY repository variable is empty; refusing to build unsigned release tag."
+          }
           $ver = "${{ github.ref_name }}".TrimStart("v")
-          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = "0.3.0" }
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { $ver = "0.3.1" }
 
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress | Out-Null
@@ -119,7 +123,7 @@ jobs:
       - name: Package Linux tar.gz and single-install .deb
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="0.3.0"; fi
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then VER="0.3.1"; fi
 
           mkdir -p dist/vidu-linux-x64
           cp target/release/vidu-desktop target/release/vidu-cli target/release/libvidu_ffi.so crates/vidu-ffi/include/vidu.h LICENSE THIRD_PARTY_NOTICES.txt README.md dist/vidu-linux-x64/
@@ -299,32 +303,39 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Generate latest.json, SHA256SUMS.txt & Ed25519 latest.json.sig
+      - name: Generate latest.json, SHA256SUMS.txt & Ed25519 latest.json.sig (strict fail-closed)
         env:
           TAG: ${{ github.ref_name }}
           VIDU_UPDATER_PRIVATE_KEY: ${{ secrets.VIDU_UPDATER_PRIVATE_KEY }}
+          VIDU_UPDATER_PUBLIC_KEY: ${{ vars.VIDU_UPDATER_PUBLIC_KEY }}
         run: |
+          set -euo pipefail
+          if [ -z "${VIDU_UPDATER_PRIVATE_KEY:-}" ]; then
+            echo "::error::VIDU_UPDATER_PRIVATE_KEY secret is missing; aborting public release."
+            exit 1
+          fi
+          if [ -z "${VIDU_UPDATER_PUBLIC_KEY:-}" ]; then
+            echo "::error::VIDU_UPDATER_PUBLIC_KEY variable is missing; aborting public release."
+            exit 1
+          fi
           python3 -m pip install -q cryptography
           VER="${TAG#v}"
           python3 scripts/sign-manifest.py \
             --version "$VER" \
             --dist-dir release-artifacts \
             --out-dir release-out \
-            --notes "بهبود عملکرد پخش، سیستم به‌روزرسانی خودکار امضاشده با Ed25519، رفع اشکالات زیرنویس و رابط کاربری."
+            --require-signature \
+            --verify-public-key "$VIDU_UPDATER_PUBLIC_KEY" \
+            --notes "نسخهٔ $VER: تعبیهٔ کلید عمومی Ed25519 برای به‌روزرسانی خودکار امن، سخت‌گیری تأیید امضا در انتشار CI، موتور مستقل Rust روی ویندوز (FFmpeg 8.1.4 LGPL + WASAPI + D3D11 بدون libmpv) و رابط تمام‌پنجرهٔ راست‌چین."
           ls -la release-out
-      - name: Upload manifest & publish release as latest
+      - name: Upload verified manifest & publish release as latest
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          FILES="release-out/latest.json release-out/SHA256SUMS.txt"
-          if [ -f release-out/latest.json.sig ]; then
-            FILES="$FILES release-out/latest.json.sig"
-          fi
-          gh release upload "$TAG" $FILES --clobber
-          if [ -f release-out/latest.json.sig ]; then
-            gh release edit "$TAG" --draft=false --latest
-          else
-            echo "::warning::VIDU_UPDATER_PRIVATE_KEY not configured; keeping release draft/unmarked until signed manifest is uploaded."
-            gh release edit "$TAG" --draft=false --latest
-          fi
+          set -euo pipefail
+          test -s release-out/latest.json
+          test -s release-out/latest.json.sig
+          test -s release-out/SHA256SUMS.txt
+          gh release upload "$TAG" release-out/latest.json release-out/latest.json.sig release-out/SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false --latest

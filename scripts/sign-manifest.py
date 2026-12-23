@@ -45,6 +45,7 @@ def main() -> int:
     ap.add_argument("--dist-dir", type=Path, default=Path("dist"))
     ap.add_argument("--out-dir", type=Path, default=Path("dist"))
     ap.add_argument("--require-signature", action="store_true")
+    ap.add_argument("--verify-public-key", default="", help="Optional base64/hex Ed25519 public key to verify keypair match")
     args = ap.parse_args()
 
     ver = args.version.lstrip("vV").strip()
@@ -114,6 +115,19 @@ def main() -> int:
     sk = Ed25519PrivateKey.from_private_bytes(decode_key_32(sk_env))
     sig = sk.sign(manifest_bytes)
     sig_b64 = base64.b64encode(sig).decode("ascii")
+
+    # Verify the derived public key matches VIDU_UPDATER_PUBLIC_KEY when supplied.
+    pk_expected = args.verify_public_key.strip() or os.environ.get("VIDU_UPDATER_PUBLIC_KEY", "").strip()
+    if pk_expected:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        pk_bytes = decode_key_32(pk_expected)
+        pk = Ed25519PublicKey.from_public_bytes(pk_bytes)
+        pk.verify(sig, manifest_bytes)
+        print("Verified Ed25519 signature matches VIDU_UPDATER_PUBLIC_KEY.")
+    elif args.require_signature:
+        print("error: VIDU_UPDATER_PUBLIC_KEY is required alongside --require-signature to verify keypair match.", file=sys.stderr)
+        return 3
+
     sig_path = args.out_dir / "latest.json.sig"
     sig_path.write_text(sig_b64 + "\n", encoding="utf-8")
     print(f"Signed {sig_path} with Ed25519 (private key never printed).")

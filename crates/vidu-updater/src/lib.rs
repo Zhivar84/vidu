@@ -386,4 +386,33 @@ mod tests {
         mgr.snapshot.last_checked_unix = Some(now - OFFLINE_RETRY_SECS as i64 - 5);
         assert!(mgr.should_auto_check(true, Some(now - OFFLINE_RETRY_SECS as i64 - 5)));
     }
+
+    #[test]
+    fn update_available_never_downloads_without_explicit_consent() {
+        let mut mgr = UpdateManager::new("0.3.0");
+        let fake_manifest = LatestManifest {
+            version: "0.3.1".into(),
+            published_at: "2026-12-23T00:00:00Z".into(),
+            notes: "- Security update".into(),
+            release_url: "https://github.com/Zhivar84/vidu/releases/tag/v0.3.1".into(),
+            assets: vec![],
+        };
+        let _ = mgr.tx.send(UpdaterEvent::UpdateAvailable(CheckedRelease {
+            version: "0.3.1".into(),
+            published_at: "2026-12-23T00:00:00Z".into(),
+            release_url: "https://github.com/Zhivar84/vidu/releases/tag/v0.3.1".into(),
+            manifest: fake_manifest,
+            manifest_verified: false,
+            verification_error: Some("missing sig".into()),
+        }));
+        let evs = mgr.poll_events();
+        assert_eq!(evs.len(), 1);
+        assert!(!mgr.snapshot.downloading);
+        assert!(mgr.snapshot.downloaded_file.is_none());
+        // Unsigned manifest must strictly refuse download!
+        assert!(matches!(
+            mgr.start_download(),
+            Err(UpdaterError::InvalidSignature(_))
+        ));
+    }
 }
