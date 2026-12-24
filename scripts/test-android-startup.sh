@@ -29,14 +29,38 @@ done
 test -n "$id"
 adb shell am start -W --grant-read-uri-permission -a android.intent.action.VIEW -t video/mp4 \
     -d "content://media/external/video/media/$id" -n "$pkg/app.vidu.player.MainActivity"
-for attempt in {1..12}; do
-    sleep 1
-    adb shell pidof "$pkg"
-    adb exec-out screencap -p > android-frame.png
-    if python3 -c 'from PIL import Image; im=Image.open("android-frame.png"); r,g,b=im.convert("RGB").getpixel((im.width//2, im.height//2)); exit(0 if g>150 and r<100 and b<100 else 1)'; then
-        echo 'MediaStore playback produced a green video frame'
-        exit 0
-    fi
-done
-echo 'No video frame rendered'
-exit 1
+check_green_frame() {
+    for attempt in {1..15}; do
+        sleep 1
+        adb shell pidof "$pkg"
+        adb exec-out screencap -p > android-frame.png
+        if python3 -c 'from PIL import Image; im=Image.open("android-frame.png"); r,g,b=im.convert("RGB").getpixel((im.width//2, im.height//2)); exit(0 if g>150 and r<100 and b<100 else 1)'; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+check_green_frame || { echo 'No video frame rendered'; exit 1; }
+echo 'MediaStore playback produced a green video frame'
+
+# Rotation resizes the surface; playback must survive it with a real frame.
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+check_green_frame || { echo 'No video frame after rotation'; exit 1; }
+echo 'Playback survived rotation'
+adb shell settings put system user_rotation 0
+adb shell settings put system accelerometer_rotation 1
+
+# A second VIEW intent while running (singleTop/onNewIntent) must restart
+# playback on the new file instead of being ignored.
+adb shell am start -W --grant-read-uri-permission -a android.intent.action.VIEW -t video/mp4 \
+    -d "content://media/external/video/media/$id" -n "$pkg/app.vidu.player.MainActivity"
+check_green_frame || { echo 'No video frame after second VIEW intent'; exit 1; }
+echo 'Second VIEW intent produced a green video frame'
+
+if adb logcat -d | grep -Eq 'FATAL EXCEPTION|Fatal signal'; then
+    echo 'Fatal crash found in logcat'
+    exit 1
+fi
+exit 0

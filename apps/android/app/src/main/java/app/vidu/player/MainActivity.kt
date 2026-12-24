@@ -1,6 +1,8 @@
 package app.vidu.player
 
+import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.net.Uri
 import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
@@ -36,6 +38,10 @@ class MainActivity : ComponentActivity() {
     private var profile = 1
     private var audioOnly = false
     private var resumeAt = 0.0
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
+    private var userPaused = false
+    private var playbackStartedAt = 0L
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             source = uri
@@ -58,7 +64,8 @@ class MainActivity : ComponentActivity() {
     // user-selected content URI. Keep only one player attached to the surface.
     private fun useSystemPlayer() {
         val uri = source ?: return
-        val target = surface?.takeIf { it.isValid } ?: return
+        val target = surface?.takeIf { it.isValid }
+        if (!audioOnly && target == null) return
         releasePlayer()
         error = null
         Log.i("Vidu", "Switching to Android MediaPlayer")
@@ -79,7 +86,7 @@ class MainActivity : ComponentActivity() {
                     prepared.start()
                 }
             }
-            if (!audioOnly) player.setSurface(target)
+            if (!audioOnly && target != null) player.setSurface(target)
             player.setDataSource(this, uri)
             player.prepareAsync()
         } catch (e: Exception) {
@@ -89,6 +96,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun togglePlayback() {
+        userPaused = !userPaused
         if (handle != 0L) ViduBridge.playPause(handle)
         else if (ready) fallback?.let { if (it.isPlaying) it.pause() else it.start() }
     }
@@ -107,9 +115,17 @@ class MainActivity : ComponentActivity() {
     private fun startPlayer() {
         // Launching from the home screen must not load JNI, mpv or a GPU context.
         val uri = source ?: return
-        val target = surface?.takeIf { it.isValid } ?: return
+        val target = surface?.takeIf { it.isValid }
+        if (target == null) {
+            // The native engine needs a Surface even for audio; without one,
+            // Android's player can still play audio-only content.
+            if (audioOnly) useSystemPlayer()
+            return
+        }
         releasePlayer()
         error = null
+        userPaused = false
+        playbackStartedAt = SystemClock.elapsedRealtime()
         try {
             handle = ViduBridge.create(profile, audioOnly, target)
             if (handle == 0L) {
@@ -118,10 +134,16 @@ class MainActivity : ComponentActivity() {
             }
             // The picker grants access to this item only. Keep the descriptor alive
             // until the player stops using it, including asynchronous reads.
-            require(uri.scheme == "content")
-            val file = requireNotNull(contentResolver.openFileDescriptor(uri, "r"))
-            descriptor = file
-            if (ViduBridge.open(handle, "fd://"+file.fd) != 0) {
+            val mediaSource = when (uri.scheme) {
+                "content" -> {
+                    val file = requireNotNull(contentResolver.openFileDescriptor(uri, "r"))
+                    descriptor = file
+                    "fd://" + file.fd
+                }
+                "file" -> requireNotNull(uri.path)
+                else -> uri.toString()
+            }
+            if (ViduBridge.open(handle, mediaSource) != 0) {
                 useSystemPlayer()
             } else if (resumeAt > 0) {
                 ViduBridge.seekAbsolute(handle, resumeAt)
@@ -137,8 +159,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        source = intent?.takeIf { it.action == android.content.Intent.ACTION_VIEW }
-            ?.data?.takeIf { it.scheme == "content" }
+        source = viewIntentSource(intent)
         setContent {
             LaunchedEffect(handle) {
                 while (handle != 0L) {
@@ -148,6 +169,17 @@ class MainActivity : ComponentActivity() {
                         break
                     }
                     if (position > 0) resumeAt = position
+                    // A failed video output can leave mpv "playing" with a
+                    // black picture and a position stuck at zero, which never
+                    // raises an error event. Fall back to Android's player
+                    // instead of leaving the user on a black screen.
+                    if (position <= 0 && resumeAt <= 0 && !userPaused &&
+                        SystemClock.elapsedRealtime() - playbackStartedAt > 10_000
+                    ) {
+                        Log.w("Vidu", "No playback progress; switching to system player")
+                        useSystemPlayer()
+                        break
+                    }
                     delay(500)
                 }
             }
@@ -163,10 +195,37 @@ class MainActivity : ComponentActivity() {
                     ViduMobileScreen(
                         title = applicationInfo.loadLabel(packageManager).toString(),
                         message = error,
-                        onOpen = { picker.launch(arrayOf("video/*", "audio/*")) },
-                        onSurfaceChanged = { next ->
+                        onOpen = { picker.launch(arrayOf("video/*", "audio/*", "video/x-matroska", "application/x-matroska")) },
+                        onSurfaceChanged = { next, width, height ->
+                            val resized = next != null && surfaceWidth > 0 &&
+                                (width != surfaceWidth || height != surfaceHeight)
+                            val unchanged = next != null && next === surface &&
+                                width == surfaceWidth && height == surfaceHeight &&
+                                (handle != 0L || fallback != null)
                             surface = next
-                            if (next == null) { savePosition(); releasePlayer() } else startPlayer()
+                            if (unchanged) {
+                                // surfaceCreated is followed by surfaceChanged
+                                // with the same size; do not restart playback.
+                            } else if (next == null) {
+                                surfaceWidth = 0
+                                surfaceHeight = 0
+                                savePosition(); releasePlayer()
+                            } else if (resized && (handle != 0L || fallback != null)) {
+                                // Rotation/resize: mpv and MediaPlayer keep the
+                                // old surface size unless playback restarts on
+                                // the resized surface.
+                                if (handle != 0L) {
+                                    ViduBridge.position(handle).takeIf { it > 0 }
+                                        ?.let { resumeAt = it }
+                                } else savePosition()
+                                surfaceWidth = width
+                                surfaceHeight = height
+                                startPlayer()
+                            } else {
+                                surfaceWidth = width
+                                surfaceHeight = height
+                                startPlayer()
+                            }
                         },
                         onTogglePlay = ::togglePlayback,
                         onSeekDelta = ::seek,
@@ -175,6 +234,22 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    private fun viewIntentSource(intent: Intent?): Uri? =
+        intent?.takeIf { it.action == Intent.ACTION_VIEW }
+            ?.data?.takeIf { it.scheme in setOf("content", "file", "http", "https") }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // singleTop: "Open with Vidu" while the app is already running must
+        // switch to the new file instead of being silently ignored.
+        viewIntentSource(intent)?.let {
+            source = it
+            resumeAt = 0.0
+            startPlayer()
         }
     }
 
@@ -189,7 +264,7 @@ private fun ViduMobileScreen(
     title: String,
     message: String?,
     onOpen: () -> Unit,
-    onSurfaceChanged: (android.view.Surface?) -> Unit,
+    onSurfaceChanged: (android.view.Surface?, Int, Int) -> Unit,
     onTogglePlay: () -> Unit,
     onSeekDelta: (Double) -> Unit,
     onSelectProfile: (Int) -> Unit,
@@ -250,7 +325,7 @@ private fun ViduMobileScreen(
                 SurfaceView(context).apply {
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
-                            onSurfaceChanged(holder.surface)
+                            onSurfaceChanged(holder.surface, holder.surfaceFrame.width(), holder.surfaceFrame.height())
                         }
 
                         override fun surfaceChanged(
@@ -259,10 +334,11 @@ private fun ViduMobileScreen(
                             width: Int,
                             height: Int,
                         ) {
+                            onSurfaceChanged(holder.surface, width, height)
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            onSurfaceChanged(null)
+                            onSurfaceChanged(null, 0, 0)
                         }
                     })
                 }
