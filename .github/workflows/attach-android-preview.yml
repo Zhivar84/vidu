@@ -1,0 +1,30 @@
+name: Attach verified Android 0.3.6 packages
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51656754988
+          pattern: 'vidu-{android-apk,android-libs,play-unsigned}'
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mv vidu-android-universal.apk Vidu-0.3.6-preview.apk
+          mv vidu-play-unsigned.aab Vidu-0.3.6-play-unsigned.aab
+          mv vidu-android-jniLibs.zip Vidu-0.3.6-android-jniLibs.zip
+          cat > SHA256SUMS.txt <<'SUMS'
+          52eb683b7b240c9c4401d0f37386fbe6ae5018f00f3e3a4c799a643a775eb5c7  Vidu-0.3.6-android-jniLibs.zip
+          e4b676ff505cf6132d3ae099539c2579c156020ec32add3a339b0800436877d9  Vidu-0.3.6-play-unsigned.aab
+          74bf2af8a5ed5cd52450cc17ebe8e71177afded2cbf8f8778333919be61ad6c8  Vidu-0.3.6-preview.apk
+          SUMS
+          sha256sum -c SHA256SUMS.txt
+          test "$(gh release view android-0.3.6-preview -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload android-0.3.6-preview -R "$GITHUB_REPOSITORY" Vidu-0.3.6-preview.apk Vidu-0.3.6-play-unsigned.aab Vidu-0.3.6-android-jniLibs.zip SHA256SUMS.txt
