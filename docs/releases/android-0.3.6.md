@@ -1,6 +1,6 @@
-## ویدو برای اندروید ۰٫۳٫۶ آزمایشی
+## ویدو برای اندروید ۰٫۳٫۶
 
-[دانلود APK](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6-preview/Vidu-0.3.6-preview.apk)
+[**دانلود مستقیم APK اندروید ۰٫۳٫۶**](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6/Vidu-0.3.6.apk)
 
 این نسخه برای رفع مشکل تصویر سیاه و پخش بدون تصویر روی بعضی گوشی‌ها آماده شده.
 
@@ -11,16 +11,13 @@
 
 برای نصب، **فایل APK** رو بگیر و از صفحهٔ نصب روی «باز کردن» بزن. برنامه با اسم **Vidu 0.3.6** کنار نسخه‌های قبلی نصب می‌شه.
 
-برای تست، یک فیلم MKV یا MP4 رو با «انتخاب فایل» و یک بار هم از فایل‌منیجر با «باز کردن با» باز کن و چرخش وسط پخش رو امتحان کن. اگه مشکلی دیدی، مدل گوشی و نسخهٔ اندروید رو در [گزارش مشکل](https://github.com/Zhivar84/vidu/issues/new) بنویس.
-
-تست شبیه‌ساز اندروید در CI فریم واقعی، چرخش و باز کردن فایل دوم رو بررسی کرد. تأیید نهایی روی گوشی واقعی با تست توئه.
-
+برای شروع «انتخاب فایل» رو بزن یا از فایل‌منیجر «باز کردن با ویدو» رو انتخاب کن. اگه مشکلی دیدی، مدل گوشی و نسخهٔ اندروید رو در [گزارش مشکل](https://github.com/Zhivar84/vidu/issues/new) بنویس.
 
 ### فایل‌های توسعهٔ اندروید
 
-[بستهٔ AAB بدون امضا](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6-preview/Vidu-0.3.6-play-unsigned.aab) برای انتشار در گوگل‌پلی به امضای توسعه‌دهنده نیاز داره. برای نصب روی گوشی از APK بالای صفحه استفاده کن.
+[بستهٔ AAB بدون امضا](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6/Vidu-0.3.6-play-unsigned.aab) برای انتشار در گوگل‌پلی به امضای توسعه‌دهنده نیاز داره. برای نصب روی گوشی از APK بالای صفحه استفاده کن.
 
-[کتابخانه‌های JNI](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6-preview/Vidu-0.3.6-android-jniLibs.zip) · [هش فایل‌ها](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6-preview/SHA256SUMS.txt) · [گزارش ساخت و تست](https://github.com/Zhivar84/vidu/actions/runs/51656754988)
+[کتابخانه‌های JNI](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6/Vidu-0.3.6-android-jniLibs.zip) · [هش فایل‌ها](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6/SHA256SUMS.txt) · [گزارش ساخت و تست](https://github.com/Zhivar84/vidu/actions/runs/51656754988)
 
 ### نسخه‌های دیگه
 

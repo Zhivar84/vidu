@@ -1,0 +1,20 @@
+name: Update Android 0.3.6 download checksums
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  checksums:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cat > SHA256SUMS.txt <<'END'
+          52eb683b7b240c9c4401d0f37386fbe6ae5018f00f3e3a4c799a643a775eb5c7  Vidu-0.3.6-android-jniLibs.zip
+          e4b676ff505cf6132d3ae099539c2579c156020ec32add3a339b0800436877d9  Vidu-0.3.6-play-unsigned.aab
+          74bf2af8a5ed5cd52450cc17ebe8e71177afded2cbf8f8778333919be61ad6c8  Vidu-0.3.6.apk
+          END
+          gh release download android-0.3.6 -R "$GITHUB_REPOSITORY" -p 'Vidu-*'
+          sha256sum -c SHA256SUMS.txt
+          gh release upload android-0.3.6 -R "$GITHUB_REPOSITORY" SHA256SUMS.txt --clobber
