@@ -12,7 +12,7 @@ android {
         applicationId = "app.vidu.player"
         minSdk = 24
         targetSdk = 36
-        versionCode = 7
+        versionCode = 8
         versionName = "0.3.5"
         manifestPlaceholders["appLabel"] = "Vidu"
 

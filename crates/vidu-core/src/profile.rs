@@ -102,6 +102,19 @@ impl MemoryProfile {
         }
     }
 
+    /// Hardware decoding mode for a platform. On Android, `auto-safe` can pick
+    /// direct MediaCodec surfaces that are incompatible with mpv's GPU video
+    /// output (black picture, audio keeps playing on real phones while the
+    /// x86_64 emulator still works). `mediacodec-copy` is the mode mpv's own
+    /// Android app uses with `vo=gpu`.
+    pub fn hwdec_for(self, android: bool) -> &'static str {
+        if android {
+            "mediacodec-copy"
+        } else {
+            self.tuning().hwdec
+        }
+    }
+
     /// Returns `(key, value)` option pairs ready to send directly to libmpv.
     pub fn mpv_options(self, audio_only: bool) -> Vec<(&'static str, &'static str)> {
         let t = self.tuning();
@@ -112,7 +125,7 @@ impl MemoryProfile {
             ("demuxer-donate-buffer", "no"),
             ("demuxer-readahead-secs", t.demuxer_readahead_secs),
             ("cache", t.cache_local),
-            ("hwdec", t.hwdec),
+            ("hwdec", self.hwdec_for(cfg!(target_os = "android"))),
             ("vd-lavc-threads", t.lavc_threads),
             ("icc-cache", t.icc_cache),
             ("keep-open", "no"),
@@ -160,4 +173,17 @@ pub struct ProfileTuning {
     pub dscale: &'static str,
     pub cscale: &'static str,
     pub video_sync: &'static str,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_uses_mediacodec_copy_for_every_profile() {
+        for profile in MemoryProfile::ALL {
+            assert_eq!(profile.hwdec_for(true), "mediacodec-copy");
+            assert_eq!(profile.hwdec_for(false), "auto-safe");
+        }
+    }
 }

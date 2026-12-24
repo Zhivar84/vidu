@@ -344,17 +344,32 @@ impl MpvBackend {
 
         // Force video output onto modern GPU APIs with automatic legacy fallback.
         if !audio_only {
-            for (k, v) in [
-                ("vo", if cfg!(target_os = "android") { "gpu" } else if cfg!(target_os = "linux") { "gpu-next,gpu,x11" } else { "gpu-next,gpu,direct3d" }),
-                ("gpu-context", if cfg!(target_os = "android") { "android" } else { "auto" }),
-                #[cfg(target_os = "android")]
-                ("opengl-es", "yes"),
-                #[cfg(target_os = "android")]
-                ("gpu-sw", "yes"),
+            let mut vo_options: Vec<(&str, &str)> = vec![
                 ("input-cursor", "no"),
                 ("keepaspect-window", "no"),
-                ("force-window", if cfg!(any(target_os = "linux", target_os = "android")) { "no" } else { "yes" }),
-            ] {
+                (
+                    "force-window",
+                    if cfg!(any(target_os = "linux", target_os = "android")) {
+                        "no"
+                    } else {
+                        "yes"
+                    },
+                ),
+            ];
+            if cfg!(target_os = "android") {
+                vo_options.extend(android_video_options());
+            } else {
+                vo_options.push((
+                    "vo",
+                    if cfg!(target_os = "linux") {
+                        "gpu-next,gpu,x11"
+                    } else {
+                        "gpu-next,gpu,direct3d"
+                    },
+                ));
+                vo_options.push(("gpu-context", "auto"));
+            }
+            for (k, v) in vo_options {
                 if let (Ok(ck), Ok(cv)) = (CString::new(k), CString::new(v)) {
                     let _ = unsafe { (api.set_option_string)(handle, ck.as_ptr(), cv.as_ptr()) };
                 }
@@ -680,6 +695,25 @@ impl Drop for MpvBackend {
     }
 }
 
+/// Pre-init libmpv options for Android video playback.
+///
+/// Deliberately does NOT set `gpu-sw=yes`: that forces a software OpenGL
+/// rasterizer. The x86_64 CI emulator provides one, so tests passed, but most
+/// real phones do not, so the GPU context failed to initialize and playback
+/// produced audio with a black picture (or nothing at all). Use the device
+/// EGL/OpenGL ES context instead, with `mediacodec-copy` hardware decoding —
+/// the combination mpv's own Android app ships. `ao` prefers AudioTrack and
+/// falls back to OpenSL ES, matching what the bundled libmpv was built with.
+pub(crate) fn android_video_options() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("vo", "gpu"),
+        ("gpu-context", "android"),
+        ("opengl-es", "yes"),
+        ("hwdec", "mediacodec-copy"),
+        ("ao", "audiotrack,opensles"),
+    ]
+}
+
 fn event_loop(api: Arc<MpvApi>, handle_addr: usize, shutdown: Arc<AtomicBool>, bus: EventBus) {
     let handle = handle_addr as *mut MpvHandle;
     let mut last_width: u32 = 0;
@@ -936,4 +970,19 @@ pub(crate) fn parse_chapter_list_json(json: &str) -> Vec<ChapterInfo> {
             time_secs: c.time.max(0.0),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_video_options_use_hardware_gl_not_software_rasterizer() {
+        let opts = android_video_options();
+        assert!(opts.contains(&("vo", "gpu")));
+        assert!(opts.contains(&("gpu-context", "android")));
+        assert!(opts.contains(&("hwdec", "mediacodec-copy")));
+        // gpu-sw forces a software GL rasterizer that real phones lack.
+        assert!(!opts.iter().any(|(k, _)| *k == "gpu-sw"));
+    }
 }
