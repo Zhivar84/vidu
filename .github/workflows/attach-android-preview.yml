@@ -1,0 +1,23 @@
+name: Attach tested Android preview
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51619994938
+          name: vidu-android-apk
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mv vidu-android-universal.apk Vidu-0.3.5-preview.apk
+          echo '85dc0f9bc1ca63d1e8fae8d7ffcc5cb15499e382f0e87ced6578ba1ff23fc0e1  Vidu-0.3.5-preview.apk' > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          test "$(gh release view android-0.3.5-preview -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload android-0.3.5-preview -R "$GITHUB_REPOSITORY" Vidu-0.3.5-preview.apk SHA256SUMS.txt
