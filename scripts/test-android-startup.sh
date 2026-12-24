@@ -1,5 +1,5 @@
 set -eu
-pkg=app.vidu.player.preview035
+pkg=app.vidu.player.preview036
 trap 'adb logcat -d > android-log.txt; adb exec-out screencap -p > android-screen.png' EXIT
 adb install -r vidu-android-universal.apk
 adb logcat -c

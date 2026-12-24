@@ -17,7 +17,7 @@
   <a href="https://github.com/Zhivar84/vidu/releases/latest/download/Vidu-Portable-x64.zip"><img src="assets/download-buttons/portable.svg" width="248" alt="دانلود نسخهٔ پرتابل ویندوز"></a>
 
   <p dir="rtl">برای استفادهٔ روزمره <a href="https://github.com/Zhivar84/vidu/releases/latest/download/Vidu-Setup-x64.exe"><b>نسخهٔ نصبی</b></a> رو پیشنهاد می‌کنیم. برای فلش یا اجرای بدون نصب، <a href="https://github.com/Zhivar84/vidu/releases/latest/download/Vidu-Portable-x64.zip">نسخهٔ پرتابل</a> رو بگیر.</p>
-  <a href="https://github.com/Zhivar84/vidu/releases/download/android-0.3.5-preview/Vidu-0.3.5-preview.apk"><img src="assets/download-buttons/android.svg" width="176" alt="دانلود اندروید"></a>
+  <a href="https://github.com/Zhivar84/vidu/releases/download/android-0.3.6-preview/Vidu-0.3.6-preview.apk"><img src="assets/download-buttons/android.svg" width="176" alt="دانلود اندروید"></a>
   <a href="https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.deb"><img src="assets/download-buttons/deb.svg" width="176" alt="دانلود بستهٔ دبیان"></a>
   <a href="https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.tar.gz"><img src="assets/download-buttons/linux.svg" width="176" alt="دریافت آرشیو لینوکس"></a>
   <a href="https://github.com/Zhivar84/vidu/releases"><img src="assets/download-buttons/all.svg" width="176" alt="همهٔ نسخه‌ها"></a>
@@ -33,7 +33,7 @@
 
 **ویندوز** — نصاب رو اجرا کن. اگه نسخهٔ پرتابل رو گرفتی، کل پوشه رو از حالت فشرده خارج کن و `vidu-desktop.exe` رو باز کن. فایل‌های کنار برنامه رو نگه دار. توی نسخهٔ ویندوز لازم نیست mpv یا بستهٔ کدک جدا نصب کنی.
 
-**اندروید** — [نسخهٔ آزمایشی ۰٫۳٫۵](https://github.com/Zhivar84/vidu/releases/download/android-0.3.5-preview/Vidu-0.3.5-preview.apk) رو نصب کن. اگه چند آیکون داری، **Vidu 0.3.5** رو باز کن. موتور پخش بعد از انتخاب فایل بارگذاری می‌شه. اگه خطا بده، ویدو پخش فایل رو با پخش‌کنندهٔ خود اندروید امتحان می‌کنه. [جزئیات و تست اندروید ۱۶](https://github.com/Zhivar84/vidu/releases/tag/android-0.3.5-preview)
+**اندروید** — [نسخهٔ آزمایشی ۰٫۳٫۶](https://github.com/Zhivar84/vidu/releases/download/android-0.3.6-preview/Vidu-0.3.6-preview.apk) رو نصب کن. اگه چند آیکون داری، **Vidu 0.3.6** رو باز کن. موتور پخش بعد از انتخاب فایل بارگذاری می‌شه. اگه خطا بده، ویدو پخش فایل رو با پخش‌کنندهٔ خود اندروید امتحان می‌کنه. [جزئیات و تست اندروید ۱۶](https://github.com/Zhivar84/vidu/releases/tag/android-0.3.6-preview)
 
 **لینوکس** — از نسخهٔ ۰٫۳٫۳، بسته‌های ۶۴ بیتی با glibc نسخهٔ ۲٫۳۵ به بالا ساخته می‌شن. روی دبیان و اوبونتو [بستهٔ deb](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.deb) رو بگیر و توی پوشهٔ دانلود، `sudo apt install ./vidu-linux-x64.deb` رو اجرا کن. برای [آرشیو tar.gz](https://github.com/Zhivar84/vidu/releases/latest/download/vidu-linux-x64.tar.gz)، اول libmpv و Zenity رو نصب کن، بعد از استخراج، داخل پوشهٔ برنامه `./vidu-desktop` رو اجرا کن.
 
