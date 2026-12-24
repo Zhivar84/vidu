@@ -1,6 +1,12 @@
 package app.vidu.player
 
 import android.os.Bundle
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import android.view.Surface
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.delay
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
@@ -18,25 +24,75 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
-/**
- * Thin native Android shell (Kotlin + Material 3) backed by `vidu-core` + `libmpv`.
- *
- * Zero extra VM overhead: relies on the system Android UI toolkit, hardware
- * MediaCodec decoding via `libmpv`, and configurable memory profiles (`Low RAM`,
- * `Balanced`, `High Quality`).
- */
 class MainActivity : ComponentActivity() {
-    private var handle: Long = 0L
+    private var handle by mutableLongStateOf(0L)
+    private var error by mutableStateOf<String?>(null)
+    private var surface: Surface? = null
+    private var source: Uri? = null
+    private var descriptor: ParcelFileDescriptor? = null
+    private var profile = 1
+    private var audioOnly = false
+    private var resumeAt = 0.0
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            source = uri
+            resumeAt = 0.0
+            startPlayer()
+        }
+    }
+
+    private fun releasePlayer() {
+        if (handle != 0L) ViduBridge.destroy(handle)
+        handle = 0L
+        runCatching { descriptor?.close() }
+        descriptor = null
+    }
+
+    private fun startPlayer() {
+        val target = surface?.takeIf { it.isValid } ?: return
+        releasePlayer()
+        error = null
+        try {
+            handle = ViduBridge.create(profile, audioOnly, target)
+            if (handle == 0L) {
+                error = "موتور پخش آماده نشد"
+                return
+            }
+            val uri = source ?: return
+            // The picker grants access to this item only. Keep the descriptor alive
+            // until the player stops using it, including asynchronous reads.
+            require(uri.scheme == "content")
+            val file = requireNotNull(contentResolver.openFileDescriptor(uri, "r"))
+            descriptor = file
+            if (ViduBridge.open(handle, "fd://"+file.fd) != 0) {
+                error = "فایل باز نشد"
+            } else if (resumeAt > 0) {
+                ViduBridge.seekAbsolute(handle, resumeAt)
+            }
+        } catch (e: LinkageError) {
+            Log.e("Vidu", "Native startup failed", e)
+            error = "کتابخانهٔ پخش بارگذاری نشد"
+        } catch (e: Exception) {
+            Log.w("Vidu", "Cannot open media", e)
+            error = "فایل در دسترس نیست. از دکمهٔ انتخاب فایل استفاده کن."
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handle = ViduBridge.create(profile = 1, audioOnly = false, forceMock = false)
-
-        intent?.dataString?.let { uri ->
-            if (handle != 0L) ViduBridge.open(handle, uri)
-        }
-
+        source = intent?.data
         setContent {
+            LaunchedEffect(handle) {
+                while (handle != 0L) {
+                    val position = ViduBridge.position(handle)
+                    if (position < 0) {
+                        error = "خطای پخش فایل"
+                        break
+                    }
+                    if (position > 0) resumeAt = position
+                    delay(500)
+                }
+            }
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     background = Color(0xFF080A0F),
@@ -47,13 +103,16 @@ class MainActivity : ComponentActivity() {
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     ViduMobileScreen(
-                        onSurfaceChanged = { surface ->
-                            if (handle != 0L) ViduBridge.setVideoSurface(handle, surface)
+                        message = error,
+                        onOpen = { picker.launch(arrayOf("video/*", "audio/*")) },
+                        onSurfaceChanged = { next ->
+                            surface = next
+                            if (next == null) releasePlayer() else startPlayer()
                         },
                         onTogglePlay = { if (handle != 0L) ViduBridge.playPause(handle) },
                         onSeekDelta = { delta -> if (handle != 0L) ViduBridge.seekRelative(handle, delta) },
-                        onSelectProfile = { p -> if (handle != 0L) ViduBridge.setProfile(handle, p) },
-                        onToggleAudioOnly = { ao -> if (handle != 0L) ViduBridge.setAudioOnly(handle, ao) },
+                        onSelectProfile = { p -> profile = p; if (handle != 0L) ViduBridge.setProfile(handle, p) },
+                        onToggleAudioOnly = { ao -> audioOnly = ao; startPlayer() },
                     )
                 }
             }
@@ -61,16 +120,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (handle != 0L) {
-            ViduBridge.destroy(handle)
-            handle = 0L
-        }
+        releasePlayer()
         super.onDestroy()
     }
 }
 
 @Composable
 private fun ViduMobileScreen(
+    message: String?,
+    onOpen: () -> Unit,
     onSurfaceChanged: (android.view.Surface?) -> Unit,
     onTogglePlay: () -> Unit,
     onSeekDelta: (Double) -> Unit,
@@ -83,7 +141,7 @@ private fun ViduMobileScreen(
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxSize().safeDrawingPadding()
             .background(Color(0xFF080A0F))
     ) {
         Row(
@@ -119,6 +177,11 @@ private fun ViduMobileScreen(
             }
         }
 
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onOpen) { Text("انتخاب فایل") }
+            if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
+        }
+
         AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
@@ -136,7 +199,6 @@ private fun ViduMobileScreen(
                             width: Int,
                             height: Int,
                         ) {
-                            onSurfaceChanged(holder.surface)
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {

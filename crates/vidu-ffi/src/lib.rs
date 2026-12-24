@@ -101,6 +101,20 @@ pub extern "C" fn vidu_create(profile: i32, audio_only: i32, force_mock: i32) ->
     .unwrap_or(ptr::null_mut())
 }
 
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn vidu_create_android(profile: i32, audio_only: i32, surface: usize) -> *mut ViduHandle {
+    catch_unwind(|| {
+        let mut cfg = ViduConfig::default();
+        cfg.profile = decode_profile(profile);
+        cfg.audio_only_mode = audio_only != 0;
+        match ViduPlayer::try_new(cfg, vidu_core::EngineKind::Mpv, Some(surface)) {
+            Ok(player) => Box::into_raw(Box::new(ViduHandle { player })),
+            Err(_) => ptr::null_mut(),
+        }
+    }).unwrap_or(ptr::null_mut())
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn vidu_destroy(handle: *mut ViduHandle) {
     if handle.is_null() {

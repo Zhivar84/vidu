@@ -10,18 +10,14 @@ import android.view.Surface
  */
 object ViduBridge {
     init {
-        // Ensure bundled libmpv.so is registered with Android's linker before vidu-core opens it.
-        try {
-            System.loadLibrary("mpv")
-        } catch (_: UnsatisfiedLinkError) {
-            // Falls back cleanly to preview mode when libmpv.so is absent.
-        }
+        System.loadLibrary("mpv")
         System.loadLibrary("vidu_ffi")
         System.loadLibrary("vidu_jni")
     }
 
-    external fun create(profile: Int, audioOnly: Boolean, forceMock: Boolean): Long
+    external fun create(profile: Int, audioOnly: Boolean, surface: Surface): Long
     external fun destroy(handle: Long)
+    external fun position(handle: Long): Double
     external fun open(handle: Long, uri: String): Int
     external fun playPause(handle: Long): Int
     external fun stop(handle: Long): Int
@@ -31,7 +27,6 @@ object ViduBridge {
     external fun setSpeed(handle: Long, speed: Double): Int
     external fun setProfile(handle: Long, profile: Int): Int
     external fun setAudioOnly(handle: Long, audioOnly: Boolean): Int
-    external fun setVideoSurface(handle: Long, surface: Surface?): Int
     external fun tracksJson(handle: Long): String
     external fun diagnostic(handle: Long): String
 }

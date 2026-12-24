@@ -50,6 +50,11 @@ typedef struct ViduSnapshot {
 /* Creates a new Vidu player instance. Pass profile 0/1/2, audio_only 0/1, force_mock 0/1. */
 ViduHandle *vidu_create(int32_t profile, int32_t audio_only, int32_t force_mock);
 
+#ifdef __ANDROID__
+/* The caller retains the Surface global reference until vidu_destroy returns. */
+ViduHandle *vidu_create_android(int32_t profile, int32_t audio_only, uintptr_t surface);
+#endif
+
 /* Destroys a Vidu player instance and releases all resources. */
 void vidu_destroy(ViduHandle *handle);
 
@@ -79,7 +84,7 @@ int32_t vidu_select_audio_track(ViduHandle *handle, int64_t track_id);
 int32_t vidu_select_subtitle_track(ViduHandle *handle, int64_t track_id);
 int32_t vidu_add_subtitle(ViduHandle *handle, const char *path_utf8);
 
-/* Binds a native video surface/window handle (HWND / XID / ANativeWindow* / UIView*). */
+/* Binds a native video surface/window handle (HWND / XID / UIView*). */
 int32_t vidu_set_video_window(ViduHandle *handle, uintptr_t native_handle);
 
 /* Advanced mpv-style playback controls. */

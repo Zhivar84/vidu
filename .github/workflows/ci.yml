@@ -207,7 +207,7 @@ jobs:
           java-version: "17"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
       - uses: nttld/setup-ndk@v1
         id: setup-ndk
@@ -218,21 +218,18 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           cargo install cargo-ndk --locked
-          cargo ndk -t arm64-v8a -t armeabi-v7a -o apps/android/app/src/main/jniLibs build -p vidu-ffi --profile mobile
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -p 24 -o apps/android/app/src/main/jniLibs build -p vidu-ffi --profile mobile
       - name: Bundle prebuilt Android libmpv.so (universal standalone APK)
         run: |
-          set -e
-          mkdir -p /tmp/mpv-android
-          curl -fsSL -o /tmp/mpv-android/arm64.jar "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-arm64-v8a.jar"
-          curl -fsSL -o /tmp/mpv-android/armv7.jar "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-armeabi-v7a.jar"
-          unzip -oq /tmp/mpv-android/arm64.jar "lib/arm64-v8a/libmpv.so" -d /tmp/mpv-android
-          unzip -oq /tmp/mpv-android/armv7.jar "lib/armeabi-v7a/libmpv.so" -d /tmp/mpv-android
-          cp /tmp/mpv-android/lib/arm64-v8a/libmpv.so apps/android/app/src/main/jniLibs/arm64-v8a/
-          cp /tmp/mpv-android/lib/armeabi-v7a/libmpv.so apps/android/app/src/main/jniLibs/armeabi-v7a/
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            curl -fsSL --retry 3 -o /tmp/mpv.jar "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-$abi.jar"
+            unzip -p /tmp/mpv.jar "lib/$abi/libmpv.so" > "apps/android/app/src/main/jniLibs/$abi/libmpv.so"
+          done
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.10.2"
-      - name: Build Debug APK
+          gradle-version: "8.11.1"
+      - name: Build preview APK and unsigned Play bundle
         working-directory: apps/android
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -240,10 +237,10 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMGR" --licenses > /dev/null || true
-          "$SDKMGR" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          "$SDKMGR" "cmake;3.22.1" "platforms;android-36" "build-tools;35.0.0" > /dev/null
           printf "sdk.dir=%s\n" "$SDK_ROOT" > local.properties
           set +e
-          gradle :app:assembleDebug --no-daemon > /tmp/gradle.log 2>&1
+          gradle :app:assembleDebug :app:bundleRelease --no-daemon > /tmp/gradle.log 2>&1
           RC=$?
           set -e
           cat /tmp/gradle.log
@@ -258,6 +255,10 @@ jobs:
       - name: Package standalone Android APK and jniLibs
         run: |
           cp apps/android/app/build/outputs/apk/debug/app-debug.apk vidu-android-universal.apk
+          cp apps/android/app/build/outputs/bundle/release/app-release.aab vidu-play-unsigned.aab
+          for archive in vidu-android-universal.apk vidu-play-unsigned.aab; do
+            python3 scripts/check-android-libs.py "$archive"
+          done
           mkdir -p dist/vidu-android-jniLibs
           cp -r apps/android/app/src/main/jniLibs/* dist/vidu-android-jniLibs/
           cp crates/vidu-ffi/include/vidu.h dist/vidu-android-jniLibs/
@@ -267,6 +268,7 @@ jobs:
           name: vidu-android-apk
           path: |
             vidu-android-universal.apk
+            vidu-play-unsigned.aab
             vidu-android-jniLibs.zip
       - name: Upload Android assets to Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -274,6 +276,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: gh release upload "$TAG" vidu-android-universal.apk vidu-android-jniLibs.zip --clobber
+
+
+  android-startup:
+    needs: android-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vidu-android-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash scripts/test-android-startup.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-startup
+          path: |
+            android-screen.png
+            android-log.txt
 
   ios-swiftui:
     needs: [create-release]
@@ -318,7 +350,7 @@ jobs:
         run: gh release upload "$TAG" vidu-ios-staticlib.tar.gz --clobber
 
   finalize-release:
-    needs: [create-release, desktop-windows, desktop-linux, android-apk]
+    needs: [create-release, desktop-windows, desktop-linux, android-apk, android-startup]
     if: startsWith(github.ref, 'refs/tags/v') && needs.desktop-windows.result == 'success'
     runs-on: ubuntu-latest
     steps:
