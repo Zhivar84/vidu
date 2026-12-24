@@ -21,6 +21,10 @@ jobs:
           name: vidu-android-apk
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run || github.run_id }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install Pillow
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -28,7 +32,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 36
+          target: google_apis
           arch: x86_64
           script: bash scripts/test-android-startup.sh
       - uses: actions/upload-artifact@v4
@@ -37,4 +42,5 @@ jobs:
           name: android-startup
           path: |
             android-screen.png
+            android-home.png
             android-log.txt

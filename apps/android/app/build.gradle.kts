@@ -12,8 +12,9 @@ android {
         applicationId = "app.vidu.player"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.3.4"
+        versionCode = 7
+        versionName = "0.3.5"
+        manifestPlaceholders["appLabel"] = "Vidu"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -22,7 +23,8 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".preview"
+            applicationIdSuffix = ".preview035"
+            manifestPlaceholders["appLabel"] = "Vidu 0.3.5"
             versionNameSuffix = "-preview"
         }
     }

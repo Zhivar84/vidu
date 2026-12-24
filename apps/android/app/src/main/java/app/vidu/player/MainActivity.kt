@@ -49,6 +49,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startPlayer() {
+        // Launching from the home screen must not load JNI, mpv or a GPU context.
+        val uri = source ?: return
         val target = surface?.takeIf { it.isValid } ?: return
         releasePlayer()
         error = null
@@ -58,7 +60,6 @@ class MainActivity : ComponentActivity() {
                 error = "موتور پخش آماده نشد"
                 return
             }
-            val uri = source ?: return
             // The picker grants access to this item only. Keep the descriptor alive
             // until the player stops using it, including asynchronous reads.
             require(uri.scheme == "content")
@@ -80,7 +81,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        source = intent?.data
+        source = intent?.takeIf { it.action == android.content.Intent.ACTION_VIEW }
+            ?.data?.takeIf { it.scheme == "content" }
         setContent {
             LaunchedEffect(handle) {
                 while (handle != 0L) {
@@ -103,6 +105,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     ViduMobileScreen(
+                        title = applicationInfo.loadLabel(packageManager).toString(),
                         message = error,
                         onOpen = { picker.launch(arrayOf("video/*", "audio/*")) },
                         onSurfaceChanged = { next ->
@@ -127,6 +130,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ViduMobileScreen(
+    title: String,
     message: String?,
     onOpen: () -> Unit,
     onSurfaceChanged: (android.view.Surface?) -> Unit,
@@ -153,7 +157,7 @@ private fun ViduMobileScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                "Vidu",
+                title,
                 color = Color(0xFFF1F5F9),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
