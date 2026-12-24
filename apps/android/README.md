@@ -1,28 +1,37 @@
-# Vidu for Android (Native Kotlin Shell + Rust `vidu-ffi`)
+# ویدو برای اندروید
 
-این بخش اسکلت اپلیکیشن اندروید Vidu است که بدون موتور سنگین Dart/WebView مستقیماً روی UI بومی اندروید (Material 3، پشتیبانی کامل از RTL فارسی و PiP) و هستهٔ مشترک `vidu-core` + `libmpv` اجرا می‌شود.
+ویدو از رابط Kotlin و Compose، هستهٔ Rust و libmpv استفاده می‌کند. فایل‌ها با انتخاب‌گر سیستم باز می‌شوند و برای انتخاب یک فیلم نیازی به دسترسی به کل گالری نیست.
 
-## پیش‌نیازها
-1. Android SDK + NDK (r26+) و JDK 17+
-2. `cargo-ndk` و تارگت‌های Rust:
-   ```bash
-   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-   cargo install cargo-ndk
-   ```
-3. بیلد کتابخانهٔ مشترک `libvidu_ffi.so`:
-   ```bash
-   cargo ndk -t arm64-v8a -t armeabi-v7a -o app/src/main/jniLibs build -p vidu-ffi --profile mobile
-   ```
-4. فایل `libmpv.so` (بیلد اندروید با `hwdec=mediacodec` / LGPL) را در `app/src/main/jniLibs/<abi>/` قرار دهید.
-## وضعیت فایل‌ها
-- لایهٔ JNI آماده است: `app/src/main/cpp/vidu_jni.c` + `CMakeLists.txt`
-- پیکربندی Gradle آماده است: `settings.gradle.kts`، `build.gradle.kts` و `app/build.gradle.kts`
-- واسط Kotlin/Compose با `SurfaceHolder.Callback`: `ViduBridge.kt` و `MainActivity.kt`
+[راهنمای فارسی انتشار در گوگل‌پلی](GOOGLE_PLAY.fa.md)
 
-## مراحل بیلد
-1. `libvidu_ffi.so` را با `cargo-ndk` بسازید:
-   ```bash
-   cargo ndk -t arm64-v8a -t armeabi-v7a -o app/src/main/jniLibs build -p vidu-ffi --profile mobile
-   ```
-2. فایل `libmpv.so` (بیلد اندروید با `hwdec=mediacodec` / LGPL) را در `app/src/main/jniLibs/<abi>/` قرار دهید.
-3. پروژه را در Android Studio باز کنید یا `./gradlew assembleDebug` اجرا کنید.
+## آزمایش
+
+از بخش Actions در مخزن، آخرین اجرای موفق **Vidu CI** را باز کن. در بخش Artifacts، بستهٔ **vidu-android-apk** را بگیر و ZIP را باز کن. نسخهٔ تست با شناسهٔ `app.vidu.player.preview` کنار نسخهٔ اصلی نصب می‌شود. کلید دیباگ ممکن است بین اجراهای CI تغییر کند.
+
+روی دستگاه واقعی این موارد را آزمایش کن.
+
+- باز شدن برنامه از آیکون، بدون فایل اولیه
+- انتخاب فیلم و فایل صوتی با دکمهٔ «انتخاب فایل»
+- پخش از طریق «باز کردن با» در فایل‌منیجر با مجوز موقت خواندن
+- چرخش، رفتن به پس‌زمینه، بازگشت و تعویض فایل
+
+## ساخت محلی
+
+پیش‌نیازها شامل JDK 17، Gradle 8.11.1، Android SDK 36، NDK r27c، ‏CMake 3.22.1 و Rust پایدار هستند. از ریشهٔ مخزن اجرا کن. مسیر NDK را با نصب محلی هماهنگ کن.
+
+```bash
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk --locked
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 24 -o apps/android/app/src/main/jniLibs build -p vidu-ffi --profile mobile
+```
+
+برای هر سه معماری، مطابق [گردش کار ساخت](../../.github/workflows/ci.yml) نسخهٔ سازگار `libmpv.so` را کنار `libvidu_ffi.so` در `apps/android/app/src/main/jniLibs/<abi>/` قرار بده. این کتابخانه باید تابع `av_jni_set_java_vm` را صادر کند.
+
+```bash
+(cd apps/android && gradle :app:assembleDebug :app:bundleRelease)
+python3 scripts/check-android-libs.py apps/android/app/build/outputs/apk/debug/app-debug.apk
+python3 scripts/check-android-libs.py apps/android/app/build/outputs/bundle/release/app-release.aab
+```
+
+بررسی بسته‌ها به Python 3 و readelf نیاز دارد. تست راه‌اندازی CI برنامه را در شبیه‌ساز x86_64 باز می‌کند و نمایش دکمهٔ انتخاب فایل و نبود پیام خطای موتور را بررسی می‌کند. برای انتشار عمومی، پخش روی گوشی‌های ARM و امضای نسخهٔ اصلی را هم بررسی کن.
