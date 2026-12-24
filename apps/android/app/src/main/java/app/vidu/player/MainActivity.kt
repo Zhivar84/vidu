@@ -116,7 +116,12 @@ class MainActivity : ComponentActivity() {
         // Launching from the home screen must not load JNI, mpv or a GPU context.
         val uri = source ?: return
         val target = surface?.takeIf { it.isValid }
-        if (!audioOnly && target == null) return
+        if (target == null) {
+            // The native engine needs a Surface even for audio; without one,
+            // Android's player can still play audio-only content.
+            if (audioOnly) useSystemPlayer()
+            return
+        }
         releasePlayer()
         error = null
         userPaused = false
