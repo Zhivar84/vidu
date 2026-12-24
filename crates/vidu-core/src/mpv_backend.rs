@@ -347,6 +347,10 @@ impl MpvBackend {
             for (k, v) in [
                 ("vo", if cfg!(target_os = "android") { "gpu" } else if cfg!(target_os = "linux") { "gpu-next,gpu,x11" } else { "gpu-next,gpu,direct3d" }),
                 ("gpu-context", if cfg!(target_os = "android") { "android" } else { "auto" }),
+                #[cfg(target_os = "android")]
+                ("opengl-es", "yes"),
+                #[cfg(target_os = "android")]
+                ("gpu-sw", "yes"),
                 ("input-cursor", "no"),
                 ("keepaspect-window", "no"),
                 ("force-window", if cfg!(any(target_os = "linux", target_os = "android")) { "no" } else { "yes" }),

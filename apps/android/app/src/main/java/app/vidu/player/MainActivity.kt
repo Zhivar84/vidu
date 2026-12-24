@@ -2,6 +2,7 @@ package app.vidu.player
 
 import android.os.Bundle
 import android.net.Uri
+import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.view.Surface
@@ -30,6 +31,8 @@ class MainActivity : ComponentActivity() {
     private var surface: Surface? = null
     private var source: Uri? = null
     private var descriptor: ParcelFileDescriptor? = null
+    private var fallback: MediaPlayer? = null
+    private var ready = false
     private var profile = 1
     private var audioOnly = false
     private var resumeAt = 0.0
@@ -42,10 +45,63 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releasePlayer() {
+        ready = false
+        fallback?.release()
+        fallback = null
         if (handle != 0L) ViduBridge.destroy(handle)
         handle = 0L
         runCatching { descriptor?.close() }
         descriptor = null
+    }
+
+    // If mpv cannot initialize the video output, let Android decode the same
+    // user-selected content URI. Keep only one player attached to the surface.
+    private fun useSystemPlayer() {
+        val uri = source ?: return
+        val target = surface?.takeIf { it.isValid } ?: return
+        releasePlayer()
+        error = null
+        Log.i("Vidu", "Switching to Android MediaPlayer")
+        try {
+            val player = MediaPlayer()
+            fallback = player
+            player.setOnErrorListener { failed, _, _ ->
+                if (fallback === failed) {
+                    releasePlayer()
+                    error = "پخش این فایل ممکن نیست"
+                }
+                true
+            }
+            player.setOnPreparedListener { prepared ->
+                if (fallback === prepared) {
+                    ready = true
+                    if (resumeAt > 0) prepared.seekTo((resumeAt * 1000).toInt())
+                    prepared.start()
+                }
+            }
+            if (!audioOnly) player.setSurface(target)
+            player.setDataSource(this, uri)
+            player.prepareAsync()
+        } catch (e: Exception) {
+            releasePlayer()
+            error = "فایل در دسترس نیست یا پشتیبانی نمی‌شود"
+        }
+    }
+
+    private fun togglePlayback() {
+        if (handle != 0L) ViduBridge.playPause(handle)
+        else if (ready) fallback?.let { if (it.isPlaying) it.pause() else it.start() }
+    }
+
+    private fun seek(delta: Double) {
+        if (handle != 0L) ViduBridge.seekRelative(handle, delta)
+        else if (ready) fallback?.let {
+            it.seekTo((it.currentPosition + (delta * 1000).toInt()).coerceIn(0, it.duration.coerceAtLeast(0)))
+        }
+    }
+
+    private fun savePosition() {
+        if (ready) fallback?.let { resumeAt = it.currentPosition / 1000.0 }
     }
 
     private fun startPlayer() {
@@ -57,7 +113,7 @@ class MainActivity : ComponentActivity() {
         try {
             handle = ViduBridge.create(profile, audioOnly, target)
             if (handle == 0L) {
-                error = "موتور پخش آماده نشد"
+                useSystemPlayer()
                 return
             }
             // The picker grants access to this item only. Keep the descriptor alive
@@ -66,13 +122,13 @@ class MainActivity : ComponentActivity() {
             val file = requireNotNull(contentResolver.openFileDescriptor(uri, "r"))
             descriptor = file
             if (ViduBridge.open(handle, "fd://"+file.fd) != 0) {
-                error = "فایل باز نشد"
+                useSystemPlayer()
             } else if (resumeAt > 0) {
                 ViduBridge.seekAbsolute(handle, resumeAt)
             }
         } catch (e: LinkageError) {
             Log.e("Vidu", "Native startup failed", e)
-            error = "کتابخانهٔ پخش بارگذاری نشد"
+            useSystemPlayer()
         } catch (e: Exception) {
             Log.w("Vidu", "Cannot open media", e)
             error = "فایل در دسترس نیست. از دکمهٔ انتخاب فایل استفاده کن."
@@ -88,7 +144,7 @@ class MainActivity : ComponentActivity() {
                 while (handle != 0L) {
                     val position = ViduBridge.position(handle)
                     if (position < 0) {
-                        error = "خطای پخش فایل"
+                        useSystemPlayer()
                         break
                     }
                     if (position > 0) resumeAt = position
@@ -110,12 +166,12 @@ class MainActivity : ComponentActivity() {
                         onOpen = { picker.launch(arrayOf("video/*", "audio/*")) },
                         onSurfaceChanged = { next ->
                             surface = next
-                            if (next == null) releasePlayer() else startPlayer()
+                            if (next == null) { savePosition(); releasePlayer() } else startPlayer()
                         },
-                        onTogglePlay = { if (handle != 0L) ViduBridge.playPause(handle) },
-                        onSeekDelta = { delta -> if (handle != 0L) ViduBridge.seekRelative(handle, delta) },
+                        onTogglePlay = ::togglePlayback,
+                        onSeekDelta = ::seek,
                         onSelectProfile = { p -> profile = p; if (handle != 0L) ViduBridge.setProfile(handle, p) },
-                        onToggleAudioOnly = { ao -> audioOnly = ao; startPlayer() },
+                        onToggleAudioOnly = { ao -> savePosition(); audioOnly = ao; startPlayer() },
                     )
                 }
             }
